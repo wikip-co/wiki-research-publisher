@@ -1,0 +1,190 @@
+"""Clean end-to-end draft and publish pipeline orchestrator."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from .config import PublisherConfig
+from .errors import GitPRError, PlanValidationError, RenderError
+from .git_pr import find_open_pr_duplicate, publish_markdown_to_draft_pr
+from .llm import JSONLLMClient, OpenAICompatibleClient
+from .models import DraftPlan, PublishResult, SourcePacket, ValidationReport
+from .prompts import compose_draft_prompts
+from .render import apply_draft_plan, validate_rendered_markdown
+from .validate import normalize_draft_plan, validate_draft_plan
+
+
+def _discover_simple_candidates(repo_root: Path, domain: str = "", limit: int = 8) -> list[dict[str, Any]]:
+    scan_root = (repo_root / domain).resolve() if domain else repo_root.resolve()
+    if not scan_root.is_dir():
+        return []
+    candidates: list[dict[str, Any]] = []
+    for md in sorted(scan_root.rglob("*.md")):
+        if any(part.startswith(".") for part in md.relative_to(repo_root).parts[:-1]):
+            continue
+        candidates.append(
+            {
+                "path": md.relative_to(repo_root).as_posix(),
+                "title": md.stem,
+            }
+        )
+        if len(candidates) >= limit * 4:
+            break
+    return candidates[:limit]
+
+
+def run_draft(
+    packet: SourcePacket,
+    *,
+    repo_root: Path,
+    config: PublisherConfig | None = None,
+    llm_client: JSONLLMClient | None = None,
+    candidates: list[dict[str, Any]] | None = None,
+    domain: str = "",
+    include_provenance: bool = False,
+) -> tuple[DraftPlan, PublishResult]:
+    """Run single-pass LLM drafting + deterministic normalization + validation + Markdown rendering."""
+    cfg = config or PublisherConfig()
+    client = llm_client or OpenAICompatibleClient(cfg)
+    root = repo_root.expanduser().resolve()
+
+    cand_list = candidates if candidates is not None else _discover_simple_candidates(root, domain=domain)
+    existing_excerpt = ""
+    if cand_list:
+        first_path = root / cand_list[0]["path"]
+        if first_path.is_file():
+            existing_excerpt = first_path.read_text(encoding="utf-8", errors="replace")
+
+    sys_prompt, usr_prompt = compose_draft_prompts(
+        packet,
+        candidates=cand_list,
+        existing_article_excerpt=existing_excerpt,
+        policy_path=cfg.policy_path,
+        skill_path=cfg.skill_path,
+        domain=domain,
+    )
+    raw_plan = client.complete_json(sys_prompt, usr_prompt)
+    plan = normalize_draft_plan(DraftPlan.from_dict(raw_plan), packet)
+    val = validate_draft_plan(plan, packet)
+
+    if plan.action == "skip" or not val.valid:
+        return plan, PublishResult(
+            action=plan.action,
+            target_path=plan.target_path,
+            target_entity=plan.target_entity,
+            footnote_num=0,
+            bullet_count=len(plan.bullets),
+            validation=val,
+            rendered_markdown="",
+        )
+
+    target_file = (root / plan.target_path).resolve()
+    if root not in target_file.parents:
+        raise PlanValidationError(f"Target path escapes repository root: {plan.target_path}")
+    existing_md = target_file.read_text(encoding="utf-8") if target_file.is_file() else None
+
+    rendered, fn_num, diff = apply_draft_plan(
+        existing_md,
+        plan,
+        packet,
+        include_provenance=include_provenance,
+    )
+    render_errors = validate_rendered_markdown(rendered)
+    if render_errors:
+        val = ValidationReport(
+            valid=False,
+            errors=[*val.errors, *render_errors],
+            warnings=val.warnings,
+        )
+
+    return plan, PublishResult(
+        action=plan.action,
+        target_path=plan.target_path,
+        target_entity=plan.target_entity,
+        footnote_num=fn_num,
+        bullet_count=len(plan.bullets),
+        validation=val,
+        rendered_markdown=rendered,
+        diff=diff,
+    )
+
+
+def run_publish(
+    packet: SourcePacket,
+    *,
+    repo_root: Path,
+    config: PublisherConfig | None = None,
+    llm_client: JSONLLMClient | None = None,
+    candidates: list[dict[str, Any]] | None = None,
+    domain: str = "",
+    base_branch: str = "main",
+    push_and_pr: bool = True,
+    draft_pr: bool = True,
+    repo_slug: str | None = None,
+    include_provenance: bool = False,
+) -> PublishResult:
+    """Draft, validate, check open PR duplicates, commit in isolated worktree, and open draft PR."""
+    root = repo_root.expanduser().resolve()
+
+    if push_and_pr:
+        dup = find_open_pr_duplicate(root, [packet.doi, packet.url], repo_slug=repo_slug)
+        if dup is not None:
+            raise GitPRError(
+                f"Duplicate open PR #{dup['number']} already cites {dup['matched']}: {dup['url']}",
+                details={"duplicate_pr": dup},
+            )
+
+    plan, draft_res = run_draft(
+        packet,
+        repo_root=root,
+        config=config,
+        llm_client=llm_client,
+        candidates=candidates,
+        domain=domain,
+        include_provenance=include_provenance,
+    )
+    if plan.action == "skip":
+        return draft_res
+    if not draft_res.validation.valid:
+        raise PlanValidationError(
+            f"Draft plan failed validation: {', '.join(draft_res.validation.errors)}",
+            details={"validation": draft_res.validation.to_dict()},
+        )
+    if not draft_res.rendered_markdown:
+        raise RenderError("Draft succeeded without rendered Markdown output")
+
+    pr_title = f"Add research on {plan.target_entity}: {packet.title[:72]}"
+    pr_body = (
+        f"Automated grounded research update for **{plan.target_entity}**.\n\n"
+        f"- **Target:** `{plan.target_path}`\n"
+        f"- **Source:** {packet.title}\n"
+        f"- **DOI / URL:** {packet.doi or packet.url}\n"
+        f"- **Bullets added:** {draft_res.bullet_count} (footnote `[^{draft_res.footnote_num}]`)\n"
+    )
+    git_res = publish_markdown_to_draft_pr(
+        root,
+        target_rel_path=plan.target_path,
+        rendered_markdown=draft_res.rendered_markdown,
+        commit_message=pr_title,
+        pr_title=pr_title,
+        pr_body=pr_body,
+        base_branch=base_branch,
+        push_and_pr=push_and_pr,
+        draft=draft_pr,
+        repo_slug=repo_slug,
+    )
+    return PublishResult(
+        action=draft_res.action,
+        target_path=draft_res.target_path,
+        target_entity=draft_res.target_entity,
+        footnote_num=draft_res.footnote_num,
+        bullet_count=draft_res.bullet_count,
+        validation=draft_res.validation,
+        rendered_markdown=draft_res.rendered_markdown,
+        diff=draft_res.diff,
+        branch=git_res["branch"],
+        commit_sha=git_res["commit_sha"],
+        pr_url=git_res["pr_url"],
+        published=True,
+    )

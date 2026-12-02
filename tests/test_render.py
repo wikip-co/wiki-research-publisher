@@ -1,0 +1,96 @@
+from __future__ import annotations
+
+from wiki_research_publisher.models import ClaimBullet, DraftPlan, SourcePacket
+from wiki_research_publisher.render import (
+    apply_draft_plan,
+    validate_rendered_markdown,
+)
+
+
+def test_apply_draft_plan_inserts_under_heading_and_reuses_existing_footnote() -> None:
+    existing = (
+        "---\n"
+        "title: Turmeric\n"
+        "tags:\n"
+        "- Anti-Inflammatory\n"
+        "---\n\n"
+        "**Turmeric** is a rhizomatous spice.\n\n"
+        "## Healing Properties\n\n"
+        "### Anti-Inflammatory\n\n"
+        "- Earlier finding on turmeric.[^1]\n\n"
+        "[^1]: **Title:** [Earlier Paper](https://doi.org/10.1000/earlier)\n"
+    )
+    packet = SourcePacket(
+        title="Curcumin Trial 2026",
+        url="https://example.org/curc",
+        doi="10.1000/curc.2026",
+        journal="Nutrients",
+        pub_date="2026-05-01",
+        study_type="Human Study: Randomized Controlled Trial",
+        authors=["Jane Doe", "John Roe"],
+        archive_url="https://drive.proton.me/urls/ARCHIVE1",
+    )
+    plan = DraftPlan(
+        action="update_existing",
+        target_path="Natural Healing/Turmeric.md",
+        target_entity="Turmeric",
+        study_type="Human Study: Randomized Controlled Trial",
+        tags=["Anti-Inflammatory", "Cardiovascular"],
+        bullets=[
+            ClaimBullet(
+                text="Turmeric reduced CRP by 1.4 mg/L in adults.",
+                source_quote="Turmeric reduced CRP by 1.4 mg/L in adults.",
+                heading="## Healing Properties",
+                subsection="Anti-Inflammatory",
+            ),
+            ClaimBullet(
+                text="Turmeric improved flow-mediated dilation by 2.1%.",
+                source_quote="Turmeric improved flow-mediated dilation by 2.1%.",
+                heading="## Healing Properties",
+                subsection="Cardiovascular Health",
+            ),
+        ],
+    )
+
+    rendered, fn_num, diff = apply_draft_plan(existing, plan, packet)
+    assert fn_num == 2
+    assert "### Cardiovascular Health" in rendered
+    assert "- Turmeric reduced CRP by 1.4 mg/L in adults.[^2]" in rendered
+    assert "[^2]: **Title:** [Curcumin Trial 2026](https://doi.org/10.1000/curc.2026)<br>" in rendered
+    assert "**Copy:** [archive](https://drive.proton.me/urls/ARCHIVE1)" in rendered
+    assert "- Cardiovascular" in rendered
+    assert diff.startswith("--- a/Natural Healing/Turmeric.md")
+    assert validate_rendered_markdown(rendered) == []
+
+    # Applying a second bullet from the exact same DOI reuses footnote [^2] instead of creating [^3]
+    plan2 = DraftPlan(
+        action="update_existing",
+        target_path="Natural Healing/Turmeric.md",
+        target_entity="Turmeric",
+        bullets=[
+            ClaimBullet(
+                text="Turmeric lowered systolic blood pressure by 3 mmHg.",
+                source_quote="Turmeric lowered systolic blood pressure by 3 mmHg.",
+                heading="## Healing Properties",
+                subsection="Cardiovascular Health",
+            )
+        ],
+    )
+    rendered2, fn_num2, _ = apply_draft_plan(rendered, plan2, packet)
+    assert fn_num2 == 2
+    assert "[^3]:" not in rendered2
+    assert validate_rendered_markdown(rendered2) == []
+
+
+def test_validate_rendered_markdown_catches_stubs_and_internal_anchors() -> None:
+    bad = (
+        "---\ntitle: Bad\ntags:\n- A\n---\n\n"
+        "## Healing Properties\n\n"
+        "### Empty Section\n\n"
+        "### Real Section\n\n"
+        "- Claim citing [ref](#bb0010).[^9]\n"
+    )
+    errs = validate_rendered_markdown(bad)
+    assert any("internal_anchor_link" in e for e in errs)
+    assert any("undefined_footnotes:9" in e for e in errs)
+    assert any("empty_heading_stub" in e for e in errs)

@@ -1,0 +1,255 @@
+"""Deterministic plan normalization and grounded evidence validation."""
+
+from __future__ import annotations
+
+import re
+
+from .models import ClaimBullet, DraftPlan, SourcePacket, ValidationReport
+
+GENERIC_SUBSECTIONS: frozenset[str] = frozenset(
+    {
+        "preclinical evidence",
+        "clinical evidence",
+        "results",
+        "study findings",
+        "findings",
+        "overview",
+        "summary",
+        "evidence",
+        "general",
+    }
+)
+
+_META_TEXT_RE = re.compile(
+    r"\b(?:this\s+review\s+(?:discusses|summarizes|examines|explores|highlights|provides)|"
+    r"presented\s+in\s+this\s+review|being\s+summarized\s+in|provides\s+new\s+opportunities\s+for|"
+    r"the\s+aim\s+of\s+this\s+study\s+was|this\s+study\s+aimed\s+to|"
+    r"funnel\s+plot|publication\s+bias|prisma\s+guidelines|sensitivity\s+analysis\s+confirmed)\b",
+    re.IGNORECASE,
+)
+
+_ANIMAL_CUE_RE = re.compile(
+    r"\b(?:mice|mouse|murine|rats?|rodents?|wistar|sprague[\-\s]?dawley|c57bl/6|balb/c|"
+    r"zebrafish|rabbits?|hamsters?|porcine|pigs?|canine|animal\s+models?|in\s+vivo)\b",
+    re.IGNORECASE,
+)
+
+_HUMAN_CUE_RE = re.compile(
+    r"\b(?:patients?|participants?|adults?|volunteers?|human\s+subjects?|randomized\s+controlled\s+trial|clinical\s+trial)\b",
+    re.IGNORECASE,
+)
+
+_INLINE_CITE_RE = re.compile(
+    r"\s*(?:\[\d+(?:\s*[-–,]\s*\d+)*\]|\(\s*[A-Z][A-Za-z\-]+(?:\s+et\s+al\.?)?,?\s*\d{4}[a-z]?(?:\s*;\s*[^)]+)?\))"
+)
+
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9])")
+
+
+def _norm_ws(text: str) -> str:
+    return " ".join((text or "").split()).strip()
+
+
+def _norm_for_quote(text: str) -> str:
+    cleaned = re.sub(r"[\u2018\u2019]", "'", text or "")
+    cleaned = re.sub(r"[\u201c\u201d]", '"', cleaned)
+    cleaned = re.sub(r"[\u2013\u2014]", "-", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip().lower()
+
+
+def extract_entity_aliases(target_entity: str, source_text: str) -> set[str]:
+    """Return lowercase entity names plus any paper-defined abbreviations like 'Green tea extract (GTE)'."""
+    entity = (target_entity or "").strip()
+    if not entity:
+        return set()
+    aliases: set[str] = {entity.lower()}
+    # Match explicit parenthetical definition: "<Entity> (<ABBR>)"
+    escaped = re.escape(entity)
+    for m in re.finditer(rf"{escaped}(?:\s+\w+){{0,2}}\s*\(([A-Z][A-Za-z0-9\-]{{1,12}})\)", source_text or "", re.IGNORECASE):
+        aliases.add(m.group(1).lower())
+    # Also allow derived initials if explicitly defined in parentheses in the paper (e.g. "green tea extract (GTE)")
+    words = [w for w in re.findall(r"[A-Za-z]+", entity) if len(w) > 1]
+    if len(words) >= 2:
+        initials = "".join(w[0].upper() for w in words)
+        if re.search(rf"\({re.escape(initials)}\)", source_text or ""):
+            aliases.add(initials.lower())
+    return aliases
+
+
+def source_is_strictly_preclinical(packet: SourcePacket) -> bool:
+    """Distinguish animal-only studies from human clinical trials or mixed-evidence reviews."""
+    st = (packet.study_type or "").lower()
+    if "review" in st or "meta-analysis" in st or "human" in st or "randomized" in st:
+        return False
+    head = f"{packet.title}\n{packet.abstract}"
+    has_animal = bool(_ANIMAL_CUE_RE.search(head))
+    has_human = bool(_HUMAN_CUE_RE.search(head))
+    return has_animal and not has_human
+
+
+def _detect_animal_model_phrase(packet: SourcePacket) -> str:
+    head = f"{packet.title}\n{packet.abstract}"
+    for pattern in (
+        r"\b(?:high[\-\s]fat[\-\s]diet|fructose[\-\s]fed|diabetic|obese|aged|wistar|sprague[\-\s]?dawley|c57bl/6\w*|balb/c)\s+(?:mice|rats)\b",
+        r"\b(?:mice|rats|zebrafish|rabbits|rodents)\b",
+    ):
+        m = re.search(pattern, head, re.IGNORECASE)
+        if m:
+            return m.group(0).lower()
+    return "animal models"
+
+
+def split_multi_sentence_bullet(bullet: ClaimBullet) -> list[ClaimBullet]:
+    """Split a multi-sentence bullet into single-sentence bullets preserving quote & metadata."""
+    cleaned = _norm_ws(bullet.text)
+    sentences = [s.strip() for s in _SENTENCE_SPLIT_RE.split(cleaned) if len(s.strip()) >= 20]
+    if len(sentences) <= 1:
+        return [bullet]
+    return [
+        ClaimBullet(
+            text=sent,
+            source_quote=bullet.source_quote,
+            heading=bullet.heading,
+            subsection=bullet.subsection,
+            claim_kind=bullet.claim_kind,
+            evidence_scope=bullet.evidence_scope,
+        )
+        for sent in sentences
+    ]
+
+
+def normalize_draft_plan(plan: DraftPlan, packet: SourcePacket) -> DraftPlan:
+    """Deterministically clean inline citations, split multi-sentence bullets, drop meta-text, and sync animal scope."""
+    if plan.action == "skip":
+        return plan
+
+    strictly_preclinical = source_is_strictly_preclinical(packet)
+    model_phrase = _detect_animal_model_phrase(packet) if strictly_preclinical else ""
+    source_corpus = f"{packet.title}\n{packet.abstract}\n{packet.body_markdown}"
+    aliases = extract_entity_aliases(plan.target_entity, source_corpus)
+
+    normalized_bullets: list[ClaimBullet] = []
+    seen_texts: set[str] = set()
+
+    for raw_bullet in plan.bullets:
+        # Clean inline publisher citations from visible text (leave source_quote verbatim!)
+        cleaned_text = _norm_ws(_INLINE_CITE_RE.sub("", raw_bullet.text))
+        cleaned_text = re.sub(r"\s+([.,;:])", r"\1", cleaned_text)
+        # Strip trailing markdown footnote if LLM added one (renderer owns numbering)
+        cleaned_text = re.sub(r"\[\^\d+\]\s*$", "", cleaned_text).strip()
+        if cleaned_text and cleaned_text[-1] not in ".!?":
+            cleaned_text += "."
+
+        working = ClaimBullet(
+            text=cleaned_text,
+            source_quote=_norm_ws(raw_bullet.source_quote),
+            heading=raw_bullet.heading.strip() or "## Healing Properties",
+            subsection=raw_bullet.subsection.strip(),
+            claim_kind=raw_bullet.claim_kind,
+            evidence_scope=raw_bullet.evidence_scope,
+        )
+
+        for single in split_multi_sentence_bullet(working):
+            if _META_TEXT_RE.search(single.text):
+                plan.normalization_notes.append(f"dropped_meta_text:{single.text[:60]}")
+                continue
+
+            # Enforce explicit species scope on strictly preclinical source findings
+            if strictly_preclinical and single.claim_kind == "source_finding":
+                if single.evidence_scope in {"unknown", "human"}:
+                    single.evidence_scope = "animal"
+                if not _ANIMAL_CUE_RE.search(single.text):
+                    lowered_first = single.text[0].lower() + single.text[1:] if single.text else ""
+                    single.text = f"In {model_phrase}, {lowered_first}"
+                    plan.normalization_notes.append("prefixed_animal_scope")
+
+            dedup_key = single.text.lower()
+            if dedup_key in seen_texts:
+                continue
+            seen_texts.add(dedup_key)
+            normalized_bullets.append(single)
+
+    # Prune stray off-entity bullets when valid on-entity bullets exist
+    if aliases and len(normalized_bullets) > 1:
+        on_entity = [
+            b
+            for b in normalized_bullets
+            if any(
+                re.search(rf"(?<!\w){re.escape(alias)}(?!\w)", f"{b.text} {b.source_quote}", re.IGNORECASE)
+                for alias in aliases
+            )
+        ]
+        if on_entity and len(on_entity) < len(normalized_bullets):
+            dropped = len(normalized_bullets) - len(on_entity)
+            plan.normalization_notes.append(f"pruned_off_entity_bullets:{dropped}")
+            normalized_bullets = on_entity
+
+    plan.bullets = normalized_bullets
+
+    # Copy specific recorded study_type verbatim if model left it blank
+    if packet.study_type and not plan.study_type:
+        plan.study_type = packet.study_type
+
+    return plan
+
+
+def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationReport:
+    """Validate a normalized DraftPlan against strict grounding, scope, and policy invariants."""
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    if plan.action not in {"update_existing", "create_new", "skip"}:
+        errors.append(f"invalid_action:{plan.action}")
+        return ValidationReport(valid=False, errors=errors, warnings=warnings)
+
+    if plan.action == "skip":
+        if not plan.skip_reason:
+            warnings.append("skip_without_reason")
+        return ValidationReport(valid=True, errors=errors, warnings=warnings)
+
+    if not plan.target_path or not plan.target_path.endswith(".md"):
+        errors.append("invalid_target_path")
+    if plan.target_path.startswith("/") or ".." in plan.target_path.split("/"):
+        errors.append("unsafe_target_path")
+    if not plan.target_entity:
+        errors.append("missing_target_entity")
+    if not plan.bullets:
+        errors.append("no_bullets")
+
+    # Study type contract: specific recorded study_type must match verbatim
+    recorded_st = packet.study_type.strip()
+    if recorded_st and recorded_st.lower() not in {"article", "research article", "original article"} and plan.study_type.strip().lower() != recorded_st.lower():
+        errors.append(f"study_type_mismatch:expected={recorded_st!r},got={plan.study_type!r}")
+
+    source_corpus = f"{packet.title}\n{packet.abstract}\n{packet.body_markdown}"
+    norm_source = _norm_for_quote(source_corpus)
+    aliases = extract_entity_aliases(plan.target_entity, source_corpus)
+    strictly_preclinical = source_is_strictly_preclinical(packet)
+
+    for idx, b in enumerate(plan.bullets):
+        if len(b.text) < 15:
+            errors.append(f"bullet[{idx}]:text_too_short")
+        if not b.source_quote or len(b.source_quote) < 15:
+            errors.append(f"bullet[{idx}]:missing_source_quote")
+        elif _norm_for_quote(b.source_quote) not in norm_source:
+            errors.append(f"bullet[{idx}]:ungrounded_source_quote")
+
+        if _META_TEXT_RE.search(b.text):
+            errors.append(f"bullet[{idx}]:review_meta_text")
+
+        if b.heading.lower() == "## healing properties":
+            if not b.subsection:
+                errors.append(f"bullet[{idx}]:missing_property_subsection")
+            elif b.subsection.lower() in GENERIC_SUBSECTIONS:
+                errors.append(f"bullet[{idx}]:generic_subsection:{b.subsection}")
+
+        if aliases and not any(
+            re.search(rf"(?<!\w){re.escape(alias)}(?!\w)", f"{b.text} {b.source_quote}", re.IGNORECASE)
+            for alias in aliases
+        ):
+            errors.append(f"bullet[{idx}]:missing_entity_mention")
+
+        if strictly_preclinical and b.claim_kind == "source_finding" and not _ANIMAL_CUE_RE.search(b.text):
+            errors.append(f"bullet[{idx}]:missing_animal_species_scope")
+
+    return ValidationReport(valid=not errors, errors=errors, warnings=warnings)
