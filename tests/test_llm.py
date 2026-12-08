@@ -3,6 +3,7 @@ from __future__ import annotations
 import fcntl
 import io
 import json
+import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,6 +12,7 @@ import pytest
 from wiki_research_publisher.config import PublisherConfig
 from wiki_research_publisher.errors import LLMError, ModelBusyError
 from wiki_research_publisher.llm import (
+    AgentCLIClient,
     OpenAICompatibleClient,
     extract_json_object,
     salvage_truncated_draft_json,
@@ -77,3 +79,26 @@ def test_openai_client_respects_busy_lock_and_parses_reasoning_fallback(tmp_path
 def test_extract_json_raises_on_unparseable() -> None:
     with pytest.raises(LLMError):
         extract_json_object("definitely not json at all")
+
+
+def test_agent_cli_freehand_passes_stdin_effort_and_falls_back_binary() -> None:
+    cfg = PublisherConfig(freehand_bin="freehand-local", freehand_effort="medium")
+    client = AgentCLIClient("freehand", cfg)
+    fake_proc = subprocess.CompletedProcess(
+        ["freehand"], 0, '{"action": "skip", "skip_reason": "test"}', ""
+    )
+
+    def fake_which(name: str) -> str | None:
+        return "/usr/local/bin/freehand" if name == "freehand" else None
+
+    with (
+        patch("shutil.which", side_effect=fake_which),
+        patch("subprocess.run", return_value=fake_proc) as mock_run,
+    ):
+        out = client.complete_json("sys prompt", "user prompt")
+
+    assert out == {"action": "skip", "skip_reason": "test"}
+    cmd = mock_run.call_args.args[0]
+    assert cmd == ["/usr/local/bin/freehand", "--effort", "medium", "-p", "-"]
+    assert "sys prompt" in mock_run.call_args.kwargs["input"]
+    assert "user prompt" in mock_run.call_args.kwargs["input"]

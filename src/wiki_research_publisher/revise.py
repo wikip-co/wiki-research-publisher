@@ -107,6 +107,8 @@ def revise_pull_request(
 
     binary_name = getattr(cfg, f"{backend}_bin", backend)
     binary = shutil.which(binary_name)
+    if not binary and backend == "freehand" and binary_name == "freehand-local":
+        binary = shutil.which("freehand")
     if not binary:
         raise GitPRError(f"Revision backend CLI not found: {binary_name!r}")
 
@@ -121,6 +123,12 @@ def revise_pull_request(
                 proc = _run(cmd, cwd=wt_path, input_text=prompt, timeout=300)
             elif backend == "claude":
                 cmd = [binary, "-p", "--output-format", "text"]
+                proc = _run(cmd, cwd=wt_path, input_text=prompt, timeout=300)
+            elif backend == "freehand":
+                cmd = [binary]
+                if cfg.freehand_effort:
+                    cmd.extend(["--effort", cfg.freehand_effort])
+                cmd.extend(["-p", "-"])
                 proc = _run(cmd, cwd=wt_path, input_text=prompt, timeout=300)
             else:
                 cmd = [binary, "-p", prompt]

@@ -170,9 +170,9 @@ class OpenAICompatibleClient:
 
 
 class AgentCLIClient:
-    """Run a frontier agent CLI (codex, claude, grok, agy) in non-interactive JSON planning mode."""
+    """Run an agent CLI (codex, claude, grok, agy, freehand) in non-interactive JSON planning mode."""
 
-    SUPPORTED = frozenset({"codex", "claude", "grok", "agy"})
+    SUPPORTED = frozenset({"codex", "claude", "grok", "agy", "freehand"})
 
     def __init__(self, backend: str, config: PublisherConfig) -> None:
         normalized = backend.strip().lower()
@@ -184,6 +184,8 @@ class AgentCLIClient:
     def _binary(self) -> str:
         name = getattr(self.config, f"{self.backend}_bin")
         resolved = shutil.which(name)
+        if not resolved and self.backend == "freehand" and name == "freehand-local":
+            resolved = shutil.which("freehand")
         if not resolved:
             raise LLMError(f"{self.backend} CLI not found on PATH ({name!r})")
         return resolved
@@ -195,20 +197,27 @@ class AgentCLIClient:
             cmd = [binary, "exec", "--sandbox", "read-only", "-"]
         elif self.backend == "claude":
             cmd = [binary, "-p", "--output-format", "text"]
+        elif self.backend == "freehand":
+            cmd = [binary]
+            if self.config.freehand_effort:
+                cmd.extend(["--effort", self.config.freehand_effort])
+            cmd.extend(["-p", "-"])
         elif self.backend == "grok":
             cmd = [binary, "-p", combined]
         else:  # agy
             cmd = [binary, "-p", combined]
 
-        stdin_text = combined if self.backend in {"codex", "claude"} else None
-        proc = subprocess.run(
-            cmd,
-            input=stdin_text,
-            capture_output=True,
-            text=True,
-            timeout=self.config.llm_timeout_seconds,
-            check=False,
-        )
+        stdin_text = combined if self.backend in {"codex", "claude", "freehand"} else None
+        lock_path = self.config.model_lock_path if self.backend == "freehand" else None
+        with _optional_model_lock(lock_path):
+            proc = subprocess.run(
+                cmd,
+                input=stdin_text,
+                capture_output=True,
+                text=True,
+                timeout=self.config.llm_timeout_seconds,
+                check=False,
+            )
         if proc.returncode != 0:
             raise LLMError(f"{self.backend} CLI failed (exit {proc.returncode}): {(proc.stderr or proc.stdout)[:400]}")
         return extract_json_object(proc.stdout)

@@ -72,7 +72,7 @@ def build_parser() -> argparse.ArgumentParser:
     draft_p.add_argument("--repo", required=True, help="Target Markdown wiki repository root.")
     draft_p.add_argument("--domain", default="", help="Optional top-level subdirectory scope.")
     draft_p.add_argument("--candidates-json", help="Optional JSON file of pre-ranked candidate wiki pages.")
-    draft_p.add_argument("--backend", default="local", choices=("local", "codex", "claude", "grok", "agy"))
+    draft_p.add_argument("--backend", default="local", choices=("local", "codex", "claude", "grok", "agy", "freehand"))
     draft_p.add_argument("--provenance", action="store_true", help="Include inline HTML provenance comments.")
 
     # publish
@@ -81,7 +81,7 @@ def build_parser() -> argparse.ArgumentParser:
     pub_p.add_argument("--repo", required=True, help="Target Markdown wiki repository root.")
     pub_p.add_argument("--domain", default="", help="Optional top-level subdirectory scope.")
     pub_p.add_argument("--candidates-json", help="Optional JSON file of pre-ranked candidate wiki pages.")
-    pub_p.add_argument("--backend", default="local", choices=("local", "codex", "claude", "grok", "agy"))
+    pub_p.add_argument("--backend", default="local", choices=("local", "codex", "claude", "grok", "agy", "freehand"))
     pub_p.add_argument("--base-branch", default="main")
     pub_p.add_argument("--repo-slug", help="Optional GitHub owner/repo slug for gh CLI.")
     pub_p.add_argument("--local-only", action="store_true", help="Commit to isolated branch without pushing or opening PR.")
@@ -98,7 +98,7 @@ def build_parser() -> argparse.ArgumentParser:
     rev_p.add_argument("--repo", required=True, help="Local clone of target wiki repository.")
     rev_p.add_argument("--repo-slug", required=True, help="GitHub owner/repo slug.")
     rev_p.add_argument("--pr", required=True, type=int, help="Pull Request number.")
-    rev_p.add_argument("--backend", default="codex", choices=("codex", "claude", "grok", "agy"))
+    rev_p.add_argument("--backend", default="codex", choices=("codex", "claude", "grok", "agy", "freehand"))
     rev_p.add_argument("--publish", action="store_true", help="Commit and push revision back to the PR branch.")
     rev_p.add_argument("--trace-dir", help="Optional directory to write RevisionTrace JSON.")
 
@@ -107,7 +107,7 @@ def build_parser() -> argparse.ArgumentParser:
     dis_p.add_argument("--initial-diff", required=True, help="Path to initial AI diff file.")
     dis_p.add_argument("--merged-diff", required=True, help="Path to human-approved merged diff file.")
     dis_p.add_argument("--cases-json", required=True, help="Path to JSON regression cases file.")
-    dis_p.add_argument("--teacher", default="codex", choices=("local", "codex", "claude", "grok", "agy"))
+    dis_p.add_argument("--teacher", default="codex", choices=("local", "codex", "claude", "grok", "agy", "freehand"))
     dis_p.add_argument("--promote", action="store_true", help="Promote candidate rule to --skill if regression gate passes.")
     dis_p.add_argument("--ledger", help="Optional JSONL ledger path for recording distillation runs.")
 

@@ -46,6 +46,8 @@ class PublisherConfig:
     claude_bin: str = "claude"
     grok_bin: str = "grok"
     agy_bin: str = "agy"
+    freehand_bin: str = "freehand-local"
+    freehand_effort: str = ""
 
     @classmethod
     def from_env(
@@ -86,4 +88,6 @@ class PublisherConfig:
             claude_bin=merged.get("CLAUDE_BIN", "").strip() or "claude",
             grok_bin=merged.get("GROK_BIN", "").strip() or "grok",
             agy_bin=merged.get("AGY_BIN", "").strip() or "agy",
+            freehand_bin=merged.get("FREEHAND_BIN", "").strip() or "freehand-local",
+            freehand_effort=merged.get("FREEHAND_EFFORT", "").strip(),
         )
