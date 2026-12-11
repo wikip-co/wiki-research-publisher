@@ -77,3 +77,68 @@ def test_run_draft_and_local_publish_in_isolated_worktree(tmp_path: Path) -> Non
     # Main working tree remains completely clean and untouched
     status = subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True, text=True, check=True)
     assert status.stdout.strip() == ""
+
+
+def test_precomputed_plan_skips_llm_call_for_draft_and_publish(tmp_path: Path) -> None:
+    import json
+
+    from wiki_research_publisher.cli import main as cli_main
+
+    repo = _init_git_repo(tmp_path / "wiki")
+    packet_file = tmp_path / "packet.json"
+    packet_file.write_text(
+        json.dumps(
+            {
+                "title": "Ginger Reduces Postoperative Nausea in Adults",
+                "url": "https://example.org/ginger",
+                "doi": "10.1000/ginger.2026",
+                "study_type": "Human Study: Randomized Controlled Trial",
+                "abstract": "In 120 adults, ginger reduced postoperative nausea incidence by 32% compared with placebo.",
+            }
+        ),
+        encoding="utf-8",
+    )
+    plan_file = tmp_path / "plan.json"
+    plan_file.write_text(
+        json.dumps(
+            {
+                "action": "update_existing",
+                "target_path": "Natural Healing/Ginger.md",
+                "target_entity": "Ginger",
+                "study_type": "Human Study: Randomized Controlled Trial",
+                "tags": ["Nausea Relief"],
+                "bullets": [
+                    {
+                        "text": "In 120 adults, ginger reduced postoperative nausea incidence by 32% compared with placebo.",
+                        "source_quote": "In 120 adults, ginger reduced postoperative nausea incidence by 32% compared with placebo.",
+                        "heading": "## Healing Properties",
+                        "subsection": "Nausea Relief",
+                        "claim_kind": "source_finding",
+                        "evidence_scope": "human",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    class _ExplodingLLM:
+        def complete_json(self, system_prompt: str, user_prompt: str) -> dict:
+            raise AssertionError("LLM should not be called when precomputed_plan is supplied")
+
+    pkt = SourcePacket.from_dict(json.loads(packet_file.read_text(encoding="utf-8")))
+    plan_dict = json.loads(plan_file.read_text(encoding="utf-8"))
+    plan, draft = run_draft(
+        pkt,
+        repo_root=repo,
+        llm_client=_ExplodingLLM(),
+        precomputed_plan=plan_dict,
+        domain="Natural Healing",
+    )
+    assert plan.action == "update_existing"
+    assert draft.validation.valid is True
+    assert draft.footnote_num == 1
+
+    # End-to-end CLI smoke check with --plan on draft and local-only publish (no LLM needed)
+    assert cli_main(["draft", "--packet", str(packet_file), "--plan", str(plan_file), "--repo", str(repo), "--domain", "Natural Healing"]) == 0
+    assert cli_main(["publish", "--packet", str(packet_file), "--plan", str(plan_file), "--repo", str(repo), "--domain", "Natural Healing", "--local-only"]) == 0

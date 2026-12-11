@@ -41,6 +41,14 @@ def _load_packet(path: str) -> SourcePacket:
     return SourcePacket.from_dict(raw)
 
 
+def _load_plan(path: str) -> DraftPlan:
+    raw = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
+    if isinstance(raw, dict) and isinstance(raw.get("result"), dict) and isinstance(raw["result"].get("plan"), dict):
+        # Accept validate-plan / draft CLI JSON envelopes seamlessly
+        raw = raw["result"]["plan"]
+    return DraftPlan.from_dict(raw)
+
+
 def _select_client(backend: str, cfg: PublisherConfig) -> JSONLLMClient:
     if backend == "local":
         return OpenAICompatibleClient(cfg)
@@ -72,6 +80,7 @@ def build_parser() -> argparse.ArgumentParser:
     draft_p.add_argument("--repo", required=True, help="Target Markdown wiki repository root.")
     draft_p.add_argument("--domain", default="", help="Optional top-level subdirectory scope.")
     draft_p.add_argument("--candidates-json", help="Optional JSON file of pre-ranked candidate wiki pages.")
+    draft_p.add_argument("--plan", help="Optional pre-authored DraftPlan JSON (skips LLM call; validates & renders deterministically).")
     draft_p.add_argument("--backend", default="local", choices=("local", "codex", "claude", "grok", "agy", "freehand"))
     draft_p.add_argument("--provenance", action="store_true", help="Include inline HTML provenance comments.")
 
@@ -81,6 +90,7 @@ def build_parser() -> argparse.ArgumentParser:
     pub_p.add_argument("--repo", required=True, help="Target Markdown wiki repository root.")
     pub_p.add_argument("--domain", default="", help="Optional top-level subdirectory scope.")
     pub_p.add_argument("--candidates-json", help="Optional JSON file of pre-ranked candidate wiki pages.")
+    pub_p.add_argument("--plan", help="Optional pre-authored DraftPlan JSON (skips LLM call; validates, renders, commits, and opens PR).")
     pub_p.add_argument("--backend", default="local", choices=("local", "codex", "claude", "grok", "agy", "freehand"))
     pub_p.add_argument("--base-branch", default="main")
     pub_p.add_argument("--repo-slug", help="Optional GitHub owner/repo slug for gh CLI.")
@@ -129,8 +139,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.command == "validate-plan":
             packet = _load_packet(args.packet)
-            raw_plan = json.loads(Path(args.plan).expanduser().read_text(encoding="utf-8"))
-            plan = normalize_draft_plan(DraftPlan.from_dict(raw_plan), packet)
+            plan = normalize_draft_plan(_load_plan(args.plan), packet)
             report = validate_draft_plan(plan, packet)
             _emit_json(
                 {
@@ -149,11 +158,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if args.candidates_json
                 else None
             )
+            precomputed = _load_plan(args.plan) if args.plan else None
             plan, res = run_draft(
                 packet,
                 repo_root=Path(args.repo),
                 config=cfg,
-                llm_client=_select_client(args.backend, cfg),
+                llm_client=None if precomputed is not None else _select_client(args.backend, cfg),
+                precomputed_plan=precomputed,
                 candidates=candidates,
                 domain=args.domain,
                 include_provenance=args.provenance,
@@ -172,11 +183,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if args.candidates_json
                 else None
             )
+            precomputed = _load_plan(args.plan) if args.plan else None
             res = run_publish(
                 packet,
                 repo_root=Path(args.repo),
                 config=cfg,
-                llm_client=_select_client(args.backend, cfg),
+                llm_client=None if precomputed is not None else _select_client(args.backend, cfg),
+                precomputed_plan=precomputed,
                 candidates=candidates,
                 domain=args.domain,
                 base_branch=args.base_branch,

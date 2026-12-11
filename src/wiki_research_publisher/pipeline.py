@@ -40,32 +40,41 @@ def run_draft(
     repo_root: Path,
     config: PublisherConfig | None = None,
     llm_client: JSONLLMClient | None = None,
+    precomputed_plan: DraftPlan | dict[str, Any] | None = None,
     candidates: list[dict[str, Any]] | None = None,
     domain: str = "",
     include_provenance: bool = False,
 ) -> tuple[DraftPlan, PublishResult]:
-    """Run single-pass LLM drafting + deterministic normalization + validation + Markdown rendering."""
+    """Run drafting (LLM or precomputed DraftPlan) + deterministic normalization, validation, and rendering."""
     cfg = config or PublisherConfig()
-    client = llm_client or OpenAICompatibleClient(cfg)
     root = repo_root.expanduser().resolve()
 
-    cand_list = candidates if candidates is not None else _discover_simple_candidates(root, domain=domain)
-    existing_excerpt = ""
-    if cand_list:
-        first_path = root / cand_list[0]["path"]
-        if first_path.is_file():
-            existing_excerpt = first_path.read_text(encoding="utf-8", errors="replace")
+    if precomputed_plan is not None:
+        raw_plan = (
+            precomputed_plan
+            if isinstance(precomputed_plan, DraftPlan)
+            else DraftPlan.from_dict(precomputed_plan)
+        )
+    else:
+        client = llm_client or OpenAICompatibleClient(cfg)
+        cand_list = candidates if candidates is not None else _discover_simple_candidates(root, domain=domain)
+        existing_excerpt = ""
+        if cand_list:
+            first_path = root / cand_list[0]["path"]
+            if first_path.is_file():
+                existing_excerpt = first_path.read_text(encoding="utf-8", errors="replace")
 
-    sys_prompt, usr_prompt = compose_draft_prompts(
-        packet,
-        candidates=cand_list,
-        existing_article_excerpt=existing_excerpt,
-        policy_path=cfg.policy_path,
-        skill_path=cfg.skill_path,
-        domain=domain,
-    )
-    raw_plan = client.complete_json(sys_prompt, usr_prompt)
-    plan = normalize_draft_plan(DraftPlan.from_dict(raw_plan), packet)
+        sys_prompt, usr_prompt = compose_draft_prompts(
+            packet,
+            candidates=cand_list,
+            existing_article_excerpt=existing_excerpt,
+            policy_path=cfg.policy_path,
+            skill_path=cfg.skill_path,
+            domain=domain,
+        )
+        raw_plan = DraftPlan.from_dict(client.complete_json(sys_prompt, usr_prompt))
+
+    plan = normalize_draft_plan(raw_plan, packet)
     val = validate_draft_plan(plan, packet)
 
     if plan.action == "skip" or not val.valid:
@@ -116,6 +125,7 @@ def run_publish(
     repo_root: Path,
     config: PublisherConfig | None = None,
     llm_client: JSONLLMClient | None = None,
+    precomputed_plan: DraftPlan | dict[str, Any] | None = None,
     candidates: list[dict[str, Any]] | None = None,
     domain: str = "",
     base_branch: str = "main",
@@ -140,6 +150,7 @@ def run_publish(
         repo_root=root,
         config=config,
         llm_client=llm_client,
+        precomputed_plan=precomputed_plan,
         candidates=candidates,
         domain=domain,
         include_provenance=include_provenance,
