@@ -94,3 +94,27 @@ def test_validate_rendered_markdown_catches_stubs_and_internal_anchors() -> None
     assert any("internal_anchor_link" in e for e in errs)
     assert any("undefined_footnotes:9" in e for e in errs)
     assert any("empty_heading_stub" in e for e in errs)
+
+
+def test_render_footnote_omits_local_file_archive_urls() -> None:
+    from wiki_research_publisher.render import render_footnote_block
+
+    local_pkt = SourcePacket(
+        title="Local Archive Paper",
+        url="https://example.org/paper",
+        doi="10.1000/local.1",
+        archive_url="file:///home/user/archives/paper.html",
+    )
+    fn_local = render_footnote_block(1, local_pkt)
+    assert "**Copy:**" not in fn_local
+    assert "file://" not in fn_local
+    assert not fn_local.endswith("<br>")
+
+    public_pkt = SourcePacket(
+        title="Public Archive Paper",
+        url="https://example.org/paper",
+        doi="10.1000/public.1",
+        archive_url="https://drive.proton.me/urls/PUBLIC1",
+    )
+    fn_public = render_footnote_block(2, public_pkt)
+    assert "**Copy:** [archive](https://drive.proton.me/urls/PUBLIC1)" in fn_public

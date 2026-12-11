@@ -74,8 +74,9 @@ def render_footnote_block(fn_num: int, packet: SourcePacket, *, study_type: str 
         lines.append(f"**Author(s):** {', '.join(packet.authors[:10])}<br>")
     if packet.institutions:
         lines.append(f"**Institution(s):** {', '.join(packet.institutions[:5])}<br>")
-    if packet.archive_url:
-        lines.append(f"**Copy:** [archive]({packet.archive_url})")
+    archive = (packet.archive_url or "").strip()
+    if archive.startswith(("https://", "http://")):
+        lines.append(f"**Copy:** [archive]({archive})")
     # Remove trailing <br> from the final line
     lines[-1] = re.sub(r"<br>$", "", lines[-1])
     return "\n".join(lines)

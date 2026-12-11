@@ -92,6 +92,7 @@ def run_draft(
     if root not in target_file.parents:
         raise PlanValidationError(f"Target path escapes repository root: {plan.target_path}")
     existing_md = target_file.read_text(encoding="utf-8") if target_file.is_file() else None
+    baseline_render_errors = set(validate_rendered_markdown(existing_md)) if existing_md else set()
 
     rendered, fn_num, diff = apply_draft_plan(
         existing_md,
@@ -100,11 +101,15 @@ def run_draft(
         include_provenance=include_provenance,
     )
     render_errors = validate_rendered_markdown(rendered)
-    if render_errors:
+    new_render_errors = [e for e in render_errors if e not in baseline_render_errors]
+    preexisting_render_warnings = [
+        f"preexisting_{e}" for e in render_errors if e in baseline_render_errors
+    ]
+    if new_render_errors or preexisting_render_warnings:
         val = ValidationReport(
-            valid=False,
-            errors=[*val.errors, *render_errors],
-            warnings=val.warnings,
+            valid=val.valid and not new_render_errors,
+            errors=[*val.errors, *new_render_errors],
+            warnings=[*val.warnings, *preexisting_render_warnings],
         )
 
     return plan, PublishResult(
