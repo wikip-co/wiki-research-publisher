@@ -50,8 +50,13 @@ def _norm_ws(text: str) -> str:
     return " ".join((text or "").split()).strip()
 
 
+def _expand_ligatures(text: str) -> str:
+    # PDF extraction can preserve typographic ligatures. Never fold exponents or signs.
+    return text.translate(str.maketrans({"ﬁ": "fi", "ﬂ": "fl", "ﬀ": "ff", "ﬃ": "ffi", "ﬄ": "ffl"}))
+
+
 def _norm_for_quote(text: str) -> str:
-    cleaned = re.sub(r"[\u2018\u2019]", "'", text or "")
+    cleaned = re.sub(r"[\u2018\u2019]", "'", _expand_ligatures(text or ""))
     cleaned = re.sub(r"[\u201c\u201d]", '"', cleaned)
     cleaned = re.sub(r"[\u2013\u2014]", "-", cleaned)
     return re.sub(r"\s+", " ", cleaned).strip().lower()
@@ -259,7 +264,7 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
         errors.append(f"study_type_mismatch:expected={recorded_st!r},got={plan.study_type!r}")
 
     source_corpus = f"{packet.title}\n{packet.abstract}\n{packet.body_markdown}"
-    norm_source = _norm_for_quote(source_corpus)
+    norm_source = _norm_for_quote(packet.body_markdown if packet.archive_sha256 else source_corpus)
     aliases = extract_entity_aliases(plan.target_entity, source_corpus)
     strictly_preclinical = source_is_strictly_preclinical(packet)
 
@@ -290,6 +295,11 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
             def numbers(value: str) -> set[str]:
                 # Preserve the sign of negative effects, allow typographic minus signs.
                 cleaned = re.sub(r"(?<=\d),(?=\d{3}\b)", "", value.replace("−", "-"))
+                cleaned = re.sub(r"(?<!\d)-\s+(?=\d)", "-", cleaned)
+                # Distinguish an en dash used as a minus from a numeric range.
+                cleaned = re.sub(r"(?<!\d)–(?=\d)", "-", cleaned)
+                if re.search(r"\bT2D(?:M)?\b", b.source_quote, re.I):
+                    cleaned = re.sub(r"\btype[ -]2 diabetes\b", "T2D", cleaned, flags=re.I)
                 cleaned = re.sub(rf"(?<!\w){re.escape(plan.target_entity.rstrip('s'))}s?(?!\w)", "", cleaned, flags=re.I)
                 return set(re.findall(r"(?<!\w)-?\d+(?:\.\d+)?", cleaned))
             stated = numbers(b.text)

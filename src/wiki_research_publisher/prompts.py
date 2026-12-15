@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,29 @@ _SKIP_SECTION_RE = re.compile(
     re.IGNORECASE,
 )
 _HEADING_RE = re.compile(r"^(#{1,4})\s+(.+?)\s*$")
+
+
+def _focus(body: str) -> str:
+    """Opt-in evaluation window for long, flattened PDF text. Never bridge gaps."""
+    if len(body) <= 28000:
+        return body
+    # Preserve the opening summary, reported results and late discussion. A
+    # missing section marker falls back to proportional sampling.
+    results = re.search(r"\b(?:Results|RESULTS|Findings)\b", body[6000:])
+    middle = 6000 + results.start() if results else len(body) // 3
+    references = re.search(r"\b(?:References|REFERENCES|Bibliography)\b", body[len(body)//2:])
+    end = len(body)//2 + references.start() if references else len(body)
+    spans = [(0, 6500), (middle, min(middle + 14500, len(body))), (end - 6500, end)]
+    chunks = []
+    last = 0
+    for start, stop in sorted(spans):
+        if stop <= last:
+            continue
+        if start > last:
+            chunks.append("\n[excerpt gap]\n")
+        chunks.append(body[max(last, start):stop])
+        last = stop
+    return "".join(chunks) + "\n[excerpt ends]"
 
 
 def build_bounded_source_packet(
@@ -38,6 +62,8 @@ def build_bounded_source_packet(
             kept_lines.append(line)
 
     filtered_body = "\n".join(kept_lines).strip()
+    if packet.archive_sha256 and os.getenv("RESEARCH_FOCUSED_EXCERPTS") == "1":
+        filtered_body = _focus(filtered_body)
     if len(filtered_body) > max_body_chars:
         filtered_body = filtered_body[:max_body_chars].rstrip() + "\n[...truncated]"
 
@@ -128,6 +154,7 @@ def compose_draft_prompts(
     if packet.archive_sha256:
         system_prompt += (
             "\nOnly update an existing match using its exact title and path, or skip. "
+            "The page must cover the administered intervention. Skip if the candidate is only a measured biomarker. "
             "Use 1-4 short sentences (maximum 45 words each), one outcome per bullet. Name the intervention and patient group. Omit study counts, sample sizes, subgroup lists and sensitivity analyses. Always retain major mortality or other null results. Include "
             "comparator, endpoint, time, clinical scope and uncertainty as available. Omit contradictory "
             "numbers, advice, background and equivalence from null effects. Separate subgroups from interaction tests. "
@@ -148,6 +175,8 @@ def compose_draft_prompts(
             "Return at most four findings, in total, about the main outcomes including null outcomes. "
             "One short sentence per bullet, each naming the page entity. No subgroup breakdown or methods. "
             "Use the exact source punctuation and words for source_quote, including any statistics you use. "
+            "Quote only body_excerpt. Never join text across gaps. Omit I² unless that same quote includes it. "
+            "Preserve the species, named preparation and important limitations. Avoid broad safety claims. "
             "Only add new relevant tags. Use exactly ## Disease / Symptom Treatment or ## Healing Properties."
         )
     return system_prompt, "\n\n".join(user_parts)

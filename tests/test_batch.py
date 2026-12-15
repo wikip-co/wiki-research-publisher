@@ -149,3 +149,37 @@ def test_changed_diff_stops_before_git_write(tmp_path):
     with pytest.raises(PlanValidationError, match="diff changed"):
         run_publish(pkt, repo_root=tmp_path, precomputed_plan=plan,
                     push_and_pr=False, expected_diff_sha256="0"*64)
+
+
+@pytest.mark.parametrize("effect,valid", [("−1.23", True), ("1.23", False), ("−2.33", False)])
+def test_signed_pdf_effect_and_type_two_abbreviation(effect, valid):
+    source = "Ginger reduced the ﬁbrosis score by a mean difference of –1.23 in T2DM."
+    pkt = SourcePacket(title="Results", url="", archive_sha256="abc", body_markdown=source)
+    plan = DraftPlan.from_dict({"action": "update_existing", "target_path": "ginger.md", "target_entity": "Ginger",
+        "bullets": [dict(text=f"Ginger reduced fibrosis in type 2 diabetes (MD {effect}).",
+                         source_quote=source.replace("ﬁ", "fi"), subsection="Fibrosis", evidence_scope="human")]})
+    assert validate_draft_plan(plan, pkt).valid is valid
+
+
+@pytest.mark.parametrize("body,effect,valid", [(True, "−1.23", True), (True, "1.23", False), (False, "−1.23", False)])
+def test_only_archive_body_and_correct_sign_count(body, effect, valid):
+    quote = "Ginger reduced fibrosis by a mean difference of − 1.23."
+    pkt = SourcePacket(title="Results", url="", archive_sha256="abc", abstract=quote,
+                       body_markdown=quote if body else "An unrelated paper.")
+    plan = DraftPlan.from_dict({"action": "update_existing", "target_path": "ginger.md", "target_entity": "Ginger",
+        "bullets": [dict(text=f"Ginger reduced fibrosis (MD {effect}).", source_quote=quote,
+                         subsection="Fibrosis", evidence_scope="human")]})
+    assert validate_draft_plan(plan, pkt).valid is valid
+
+
+def test_focused_windows_keep_gaps_and_late_discussion(monkeypatch):
+    from wiki_research_publisher.prompts import build_bounded_source_packet
+    body = "Summary " + "a " * 12000 + "Results signal " + "b " * 32000 + "Limitations References " + "c " * 5000
+    packet = SourcePacket(title="Long article", url="", archive_sha256="abc", body_markdown=body)
+    monkeypatch.delenv("RESEARCH_FOCUSED_EXCERPTS", raising=False)
+    assert "Limitations" not in build_bounded_source_packet(packet, max_body_chars=75000)["body_excerpt"]
+    monkeypatch.setenv("RESEARCH_FOCUSED_EXCERPTS", "1")
+    excerpt = build_bounded_source_packet(packet, max_body_chars=75000)["body_excerpt"]
+    assert len(excerpt) < 28000 and excerpt.count("[excerpt gap]") == 2
+    assert all(s in excerpt for s in ("Summary", "Results signal", "Limitations"))
+    assert len(build_bounded_source_packet(packet, max_body_chars=100)["body_excerpt"]) < 120
