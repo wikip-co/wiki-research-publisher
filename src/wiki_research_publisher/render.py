@@ -74,6 +74,12 @@ def render_footnote_block(fn_num: int, packet: SourcePacket, *, study_type: str 
         lines.append(f"**Author(s):** {', '.join(packet.authors[:10])}<br>")
     if packet.institutions:
         lines.append(f"**Institution(s):** {', '.join(packet.institutions[:5])}<br>")
+    if packet.coverage == "abstract":
+        lines.append("**Evidence note:** These findings come from the abstract. "
+                     "We could not check the full methods or results. See the linked study for details.<br>")
+    elif packet.coverage == "limited":
+        lines.append("**Evidence note:** This summary reports the authors’ findings. "
+                     "Some outcome details could not be verified. See the linked study for context.<br>")
     archive = (packet.archive_url or "").strip()
     if archive.startswith(("https://", "http://")):
         lines.append(f"**Copy:** [archive]({archive})")

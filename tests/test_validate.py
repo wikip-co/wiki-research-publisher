@@ -142,3 +142,24 @@ def test_grade_cannot_be_transferred_from_a_list_of_unrelated_outcomes():
     assert _mismatched_certainty("HbA1c improved with low certainty.", quote)
     assert not _mismatched_certainty("LDL decreased with low certainty.", quote)
     assert not _mismatched_certainty("Body weight decreased with low certainty.", quote)
+
+
+def test_absence_of_reporting_cannot_establish_safety_or_equivalence():
+    from wiki_research_publisher.validate import _overclaim
+    assert _overclaim("No adverse events occurred.", "Two trials did not report adverse events.")
+    assert _overclaim("The treatment was equivalent to control.", "No significant difference was found.")
+    assert not _overclaim("Adverse events were not reported.", "Two trials did not report adverse events.")
+    assert not _overclaim("No serious adverse events occurred.", "No serious adverse events occurred.")
+
+
+def test_body_mass_index_unit():
+    from wiki_research_publisher.validate import _measurement_issue
+    assert not _measurement_issue("WMD = –0.36 kg/m2", "WMD = – 0.36 kg/m2")
+    assert _measurement_issue("WMD = –0.36 kg", "WMD = – 0.36 kg/m2")
+
+
+def test_outcome_instrument_must_be_in_its_own_quote():
+    from wiki_research_publisher.validate import _overclaim
+    quote = "Treatment led to higher BBB test scores."
+    assert _overclaim("The BBS test improved.", quote) == "outcome_instrument_review"
+    assert not _overclaim("The BBB test improved.", quote)

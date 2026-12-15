@@ -329,7 +329,7 @@ _RAW_MD = re.compile(
     r"\b(?:W?MD|(?:weighted )?mean difference)\s*(?:of\s*|[:=]\s*)?[−–+-]?\s*(\d+(?:\.\d+)?)", re.I,
 )
 _UNIT = (
-    r"(%|(?:[µμunmkp]?g|[µμunmp]?mol|[µμm]?L|[cm]?m|IU|U)(?:/(?:[mdµμ]?L|kg|g|day))?"
+    r"(%|kg/m[²2]|(?:[µμunmkp]?g|[µμunmp]?mol|[µμm]?L|[cm]?m|IU|U)(?:/(?:[mdµμ]?L|kg|g|day))?"
     r"|mmHg|bpm|points?|units?|hours?|minutes?|seconds?|days?|weeks?|months?|years?)(?![\w/])"
 )
 _CAVEAT = re.compile(
@@ -403,6 +403,22 @@ def _mismatched_certainty(text: str, qualifier: str) -> bool:
     return not shared and not any(re.search(rf"\b{re.escape(e)}\b", text) for e in endpoints)
 
 
+def _overclaim(text: str, quote: str) -> str:
+    # An acronym with one changed letter can name a different clinical instrument.
+    for name in re.findall(r"\b([A-Z][A-Z0-9-]{2,12}) (?i:test|scale|score)s?\b", text):
+        if not re.search(rf"\b{re.escape(name)}\b", quote):
+            return "outcome_instrument_review"
+    if (re.search(r"\b(?:equivalent|equally effective|non[- ]?inferior)\b", text, re.I)
+            and not re.search(r"\b(?:equivalence|non[- ]?inferiority)\b", quote, re.I)):
+        return "equivalence_review"
+    if (re.search(r"\b(?:no (?:serious |major )?(?:adverse events?|side effects?|harms?)|"
+                  r"safe|well[- ]tolerated|free of side effects)\b", text, re.I)
+            and re.search(r"\b(?:did not (?:assess|report|record|monitor)|not (?:assessed|reported|recorded|monitored)|"
+                          r"no (?:safety )?data|unreported|reporting was absent)\b", quote, re.I)):
+        return "safety_reporting_review"
+    return ""
+
+
 def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationReport:
     """Validate a normalized DraftPlan against strict grounding, scope, and policy invariants."""
     errors: list[str] = []
@@ -446,6 +462,8 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
     for idx, b in enumerate(plan.bullets):
         if len(b.text) < 15:
             errors.append(f"bullet[{idx}]:text_too_short")
+        if issue := _overclaim(b.text, b.source_quote):
+            errors.append(f"bullet[{idx}]:{issue}")
         if not b.source_quote or len(b.source_quote) < 15:
             errors.append(f"bullet[{idx}]:missing_source_quote")
         elif _norm_for_quote(b.source_quote) not in norm_source:
@@ -474,7 +492,7 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
                 cleaned = re.sub(r"(?<=\d),(?=\d{3}\b)", "", value.replace("−", "-"))
                 cleaned = re.sub(r"(?<!\d)-\s+(?=\d)", "-", cleaned)
                 # Distinguish an en dash used as a minus from a numeric range.
-                cleaned = re.sub(r"(?<!\d)–(?=\d)", "-", cleaned)
+                cleaned = re.sub(r"(?<!\d)–\s*(?=\d)", "-", cleaned)
                 if re.search(r"\b(?:T2D(?:M)?|type[ -]2 diabetes)\b", b.source_quote + " " + packet.title, re.I):
                     cleaned = re.sub(r"\btype[ -]2 diabetes\b", "T2D", cleaned, flags=re.I)
                 cleaned = re.sub(rf"(?<!\w){re.escape(plan.target_entity.rstrip('s'))}s?(?!\w)", "", cleaned, flags=re.I)

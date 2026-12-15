@@ -133,3 +133,12 @@ def test_unterminated_page_diff_applies_byte_for_byte(tmp_path):
     path.write_text(existing)
     subprocess.run(["git", "apply", "-"], cwd=tmp_path, input=diff, text=True, check=True)
     assert path.read_bytes() == rendered.encode()
+
+
+def test_evidence_notes_are_visible_and_keep_doi():
+    from wiki_research_publisher.render import render_footnote_block
+    for coverage, note in (("abstract", "from the abstract"), ("limited", "could not be verified"), ("full", "")):
+        packet = SourcePacket("Study", "https://example.org", doi="10.1000/paper", coverage=coverage)
+        block = render_footnote_block(2, packet)
+        assert ("Evidence note" in block) == bool(note)
+        assert note in block and "https://doi.org/10.1000/paper" in block
