@@ -70,6 +70,8 @@ def extract_entity_aliases(target_entity: str, source_text: str) -> set[str]:
     aliases: set[str] = {entity.lower()}
     if len(entity) >= 5 and re.search(rf"\bnano{re.escape(entity)}\b", source_text, re.I):
         aliases.add("nano" + entity.lower())
+    if entity.casefold() == "bee propolis" and re.search(r"\bpropolis\b", source_text, re.I):
+        aliases.add("propolis")
     # Include attested singulars for plural entity titles (e.g. fatty acids).
     if entity.lower().endswith("s") and re.search(rf"\b{re.escape(entity[:-1])}\b", source_text, re.I):
         aliases.add(entity[:-1].lower())
@@ -223,15 +225,69 @@ def _sample_sizes(text: str) -> set[str]:
 _DECIMAL = r"[+−–-]?\s*(?:\d+(?:\.\d+)?|\.\d+)"
 _INTERVAL = re.compile(
     rf"\b(SMD|WMD|MD|RR|OR|HR)\s*[:=]?\s*{_DECIMAL}\s*(?:[a-zµμ%/]+)?[,;]\s*"
-    rf"95\s*%\s*CI\s*[:,]?\s*[\[(]?\s*({_DECIMAL})\s*(?:to|,|–|—|-)\s*({_DECIMAL})\s*"
+    rf"95\s*%\s*CI\s*[:,=]?\s*[\[(]?\s*({_DECIMAL})\s*(?:to|,|;|–|—|-)\s*({_DECIMAL})\s*"
     r"[\])]?[;,]\s*p\s*([=<>])\s*(0?\.\d+)(?![\deE])", re.I,
 )
+
+
+# Compare labelled values and adjacent intervals as tuples. A bag of numbers
+# alone cannot detect transposed effects, ratio types or significance operators.
+_EFFECT = re.compile(
+    rf"\b(SMD|WMD|MD|RR|OR|HR|HedgesG)\s*(?::|=|of\b|was\b)?\s*({_DECIMAL})(?![\deE]|\.\d)"
+    rf"(?:\s*(?:[a-zµμ%/]+)?\s*[,;(]?\s*95\s*%\s*CI\s*[:,=]?\s*[\[(]?\s*"
+    rf"({_DECIMAL})\s*(?:to|,|;|–|—|-)\s*({_DECIMAL})(?![\deE]))?", re.I,
+)
+_PVALUE = re.compile(r"\bp(?:[ -]?value)?\s*([=<>≤≥])\s*(0?\.\d+)(?![\deE])", re.I)
+_HETEROGENEITY = re.compile(r"\bI\s*(?:2|²)\s*[=≈:]\s*(\d+(?:\.\d+)?)\s*%", re.I)
+
+
+def _statistic_issue(text: str, quote: str) -> str:
+    def decimal(raw: str) -> str:
+        return re.sub(r"\s+", "", raw).replace("−", "-").replace("–", "-").lstrip("+")
+
+    def estimates(value: str):
+        value = re.sub(r"\bHedge[’']?s[’']? g\b", "HedgesG", value, flags=re.I)
+        # Do not interpret a PDF running header as the upper confidence bound.
+        value = re.sub(r"(?<=to )Page \d+ of \d+ (?=[−–+\d-])", "", value)
+        for phrase, abbreviation in (("standardized mean difference", "SMD"), ("weighted mean difference", "WMD"),
+                                     ("mean difference", "MD"), ("risk ratio", "RR"), ("relative risk", "RR"),
+                                     ("odds ratio", "OR"), ("hazard ratio", "HR")):
+            value = re.sub(rf"\b{phrase}\b", abbreviation, value, flags=re.I)
+        for measure, effect, left, right in _EFFECT.findall(value):
+            # Lowercase 'or' is normally a conjunction, e.g. "two or 3".
+            if measure == "or":
+                continue
+            yield measure.upper(), decimal(effect), decimal(left), decimal(right)
+
+    source = set(estimates(quote))
+    for row in estimates(text):
+        if row[2] and row not in source:
+            return "unsupported_effect_interval"
+        if not any(other[:2] == row[:2] for other in source):
+            return "unsupported_effect_measure"
+    for pattern, error in [(_PVALUE, "unsupported_p_value"), (_HETEROGENEITY, "unsupported_heterogeneity")]:
+        if not set(pattern.findall(text)) <= set(pattern.findall(quote)):
+            return error
+    return ""
 
 
 def _discordant_interval(text: str) -> bool:
     def number(value: str) -> float:
         return float(re.sub(r"\s+", "", value).replace("−", "-").replace("–", "-"))
 
+    for match in _EFFECT.finditer(text):
+        measure, estimate, low, high = match.groups()
+        if not low or not high:
+            continue
+        left, right = number(low), number(high)
+        if not left <= number(estimate) <= right:
+            return True
+        null = 1 if measure.upper() in {"RR", "OR", "HR"} else 0
+        prefix = re.split(r"[.;]|\band\b", text[:match.start()])[-1][-100:]
+        if (left < null < right and re.search(r"\bsignificantly (?:increased|decreased|lowered|reduced|improved)\b",
+                                              prefix, re.I)
+                and not re.search(r"\b(?:not|no|non[- ])", prefix, re.I)):
+            return True
     for measure, low, high, op, raw in _INTERVAL.findall(text):
         null = 1 if measure.upper() in {"RR", "OR", "HR"} else 0
         left, right, p = number(low), number(high), float(raw)
@@ -247,6 +303,10 @@ def _discordant_interval(text: str) -> bool:
 
 def _needs_statistical_review(text: str) -> bool:
     """Flag simple contradictions under the conventional 0.05 threshold for review."""
+    if (re.search(r"\b(?:not|never|did not) reach (?:statistical )?significance", text, re.I)
+            and re.search(r"\bp\s*<\s*0?\.0(?:5\b|[0-4])", text, re.I)
+            and re.search(r"\bp\s*>\s*0?\.05\b", text, re.I)):
+        return True
     if _discordant_interval(text):
         return True
     values = re.findall(r"\bp\s*([=<])\s*(0?\.\d+)(?![\deE])", text, re.I)
@@ -269,7 +329,7 @@ _RAW_MD = re.compile(
     r"\b(?:W?MD|(?:weighted )?mean difference)\s*(?:of\s*|[:=]\s*)?[−–+-]?\s*(\d+(?:\.\d+)?)", re.I,
 )
 _UNIT = (
-    r"(%|(?:[µμunmk]?g|[µμunm]?mol|[µμm]?L|[cm]?m|IU|U)(?:/(?:[mdµμ]?L|kg|g|day))?"
+    r"(%|(?:[µμunmkp]?g|[µμunmp]?mol|[µμm]?L|[cm]?m|IU|U)(?:/(?:[mdµμ]?L|kg|g|day))?"
     r"|mmHg|bpm|points?|units?|hours?|minutes?|seconds?|days?|weeks?|months?|years?)(?![\w/])"
 )
 _CAVEAT = re.compile(
@@ -294,6 +354,53 @@ def _measurement_issue(text: str, quote: str) -> str:
         if not reported <= units(quote):
             return "unsupported_measurement_unit"
     return ""
+
+
+_SUBGROUP_NULL = re.compile(
+    r"\bsubgroup (?:analysis|analyses|results)\b[^.!?]{0,280}"
+    r"\b(?:no (?:statistically )?significant|did not significantly|not statistically significant)\b[^.!?]{0,150}",
+    re.I,
+)
+
+
+_DURATION = re.compile(r"(?<![\w.−+–-])(\d+)[- ](day|week|month|year)s?\b", re.I)
+
+
+def _qualify_duration(text: str, qualifier: str) -> str:
+    """Only separately sourced follow-up durations may use this exception."""
+    if not re.search(r"\b(?:follow[- ]up|duration|assessed|study period)\b", qualifier, re.I):
+        return text
+    attested = {(n, u.lower()) for n,u in _DURATION.findall(qualifier)}
+    return _DURATION.sub(lambda m: "period" if (m[1],m[2].lower()) in attested else m[0], text)
+
+
+def _subgroup_omitted(overview: str, bullets: list[ClaimBullet]) -> bool:
+    """A pooled benefit needs review when an explicit subgroup exception is unsourced."""
+    for match in _SUBGROUP_NULL.finditer(overview):
+        if not any(
+            _norm_for_quote(match[0]) in _norm_for_quote(b.source_quote + " " + b.certainty_quote)
+            and re.search(r"\b(no|not|unchanged|non[- ]?significant)\b", b.text, re.I)
+            for b in bullets
+        ):
+            return True
+    return False
+
+
+def _mismatched_certainty(text: str, qualifier: str) -> bool:
+    """Require a shared outcome when a grade lists specific endpoints."""
+    if not re.search(r"\b(?:certainty|evidence quality|quality of evidence|GRADE)\b", text, re.I):
+        return False
+    listed = re.search(r"\boutcomes? (?:including|for|were)\b(.+)", qualifier, re.I)
+    if not listed:
+        return False
+    endpoints = set(re.findall(r"\b(?:[A-Z]{2,}[a-z0-9]*|[A-Z][a-z][A-Z]\d[a-z])\b", listed[1]))
+    endpoints -= {"CI", "GRADE", "RCT", "MD", "SMD", "RR", "OR", "HR"}
+    if len(endpoints) < 2:
+        return False
+    shared = {word.lower() for word in re.findall(r"\b[a-zA-Z]{5,}\b", listed[1])} & set(
+        re.findall(r"\b[a-z]{5,}\b", text.lower()))
+    shared -= {"evidence","moderate","certainty","outcomes","quality","rated","downgraded","including","several"}
+    return not shared and not any(re.search(rf"\b{re.escape(e)}\b", text) for e in endpoints)
 
 
 def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationReport:
@@ -334,6 +441,8 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
 
     if packet.archive_sha256 and len(plan.bullets) > 1 and all(_CAVEAT.search(b.text) for b in plan.bullets):
         errors.append("bullet[0]:repeated_caveats_without_results")
+    if packet.archive_sha256 and _subgroup_omitted(packet.body_markdown[:8500], plan.bullets):
+        errors.append("subgroup_null_review")
     for idx, b in enumerate(plan.bullets):
         if len(b.text) < 15:
             errors.append(f"bullet[{idx}]:text_too_short")
@@ -345,6 +454,8 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
         if b.certainty_quote and (len(b.certainty_quote) < 15 or _norm_for_quote(b.certainty_quote) not in norm_source):
             errors.append(f"bullet[{idx}]:ungrounded_certainty_quote")
         if packet.archive_sha256:
+            if _mismatched_certainty(b.text, b.certainty_quote):
+                errors.append(f"bullet[{idx}]:certainty_outcome_review")
             grade = re.search(r"\b(very low|low|moderate|high)[- ]certainty\b", b.text, re.I)
             if grade and grade[1].lower() not in (b.certainty_quote + " " + b.source_quote).lower():
                 errors.append(f"bullet[{idx}]:unsupported_certainty")
@@ -364,11 +475,11 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
                 cleaned = re.sub(r"(?<!\d)-\s+(?=\d)", "-", cleaned)
                 # Distinguish an en dash used as a minus from a numeric range.
                 cleaned = re.sub(r"(?<!\d)–(?=\d)", "-", cleaned)
-                if re.search(r"\bT2D(?:M)?\b", b.source_quote, re.I):
+                if re.search(r"\b(?:T2D(?:M)?|type[ -]2 diabetes)\b", b.source_quote + " " + packet.title, re.I):
                     cleaned = re.sub(r"\btype[ -]2 diabetes\b", "T2D", cleaned, flags=re.I)
                 cleaned = re.sub(rf"(?<!\w){re.escape(plan.target_entity.rstrip('s'))}s?(?!\w)", "", cleaned, flags=re.I)
                 return set(re.findall(r"(?<!\w)-?\d+(?:\.\d+)?", cleaned))
-            stated = numbers(b.text)
+            stated = numbers(_qualify_duration(b.text, b.certainty_quote))
             quoted_numbers = numbers(b.source_quote)
             # Magnitude in prose can repeat a signed estimate. Still require the
             # actual negative estimate to appear in both the claim and its quote.
@@ -389,6 +500,10 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
             if packet.subject_scope == "cell" and not re.search(
                     r"\b(?:in vitro|cells?|cellular|cell[- ]lines?|cultures?)\b", b.text, re.I):
                 errors.append(f"bullet[{idx}]:missing_cell_scope")
+            if issue := _statistic_issue(b.text, b.source_quote):
+                errors.append(f"bullet[{idx}]:{issue}")
+            if re.search(r"\bpage\b", b.text, re.I):
+                errors.append(f"bullet[{idx}]:editorial_language")
             if issue := _measurement_issue(b.text, b.source_quote):
                 errors.append(f"bullet[{idx}]:{issue}")
             if re.search(r"\bp\s*=\s*0?\.0+(?![\deE])", b.text, re.I):

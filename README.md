@@ -79,3 +79,9 @@ MIT
 The controller supplies scope, coverage and an archive SHA-256 in the packet. Each bullet can carry a separate verbatim certainty_quote for a GRADE finding. Use --expected-diff-sha256 on publish to pin the UTF-8 diff from a validated draft. An open PR touching the target page or citing the same source prevents another publication. The optional RESEARCH_PUBLISH_RECEIPT file is created exclusively. A local commit has local_only set and no PR URL.
 
 The distill-pr command now uses the local student twice per case, once per skill version. Cases contain packet, candidates and expected (action and target_path), with optional required and forbidden lists of text fragments. A prior plan can stand in for expected. Include both positive and intentional-skip cases. The teacher still defaults to Codex. Select --teacher local to keep proposal generation local too. Use --ledger for the rule, skill hashes and per-case results. Promotion requires --promote, net improvement, and no regressions.
+
+### Archive-backed checks
+
+For archive-backed claims, validation compares labelled effects, adjacent confidence intervals, p-value operators, heterogeneity and raw units against the selected quotation. These checks cover common formats. Inspect subgroup findings, comparator, species and the paper's own statistical inconsistencies in review. A separate archived qualifier can support a matching follow-up duration. It cannot supply an unrelated effect estimate. A subgroup null result in the opening text can trigger a review hold even when the pooled estimate is valid.
+
+Use `draft --check-open-pr` with the usual draft arguments to check for an existing open PR for the same source or page before creating an external archive link. This is a read-only GitHub check. Publish still checks again before any Git write.

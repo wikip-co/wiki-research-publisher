@@ -96,3 +96,49 @@ def test_mixed_review_is_not_treated_as_strictly_preclinical() -> None:
         abstract="We reviewed 15 human randomized trials and 20 mouse models.",
     )
     assert source_is_strictly_preclinical(packet) is False
+
+
+def test_effects_cannot_borrow_statistics_from_a_different_measure():
+    from wiki_research_publisher.validate import _statistic_issue
+
+    source = "RR = 0.42; 95% CI, [0.32, 0.54]; P<0.00001; I2 = 0%. HR 0.54, 95% CI [0.12, 2.42]."
+    assert not _statistic_issue("RR 0.42, 95% CI 0.32 to 0.54, p < 0.00001, I²=0%", source)
+    assert _statistic_issue("RR 0.42, 95% CI [0.12, 2.42]", source) == "unsupported_effect_interval"
+    assert _statistic_issue("RR 0.54", source) == "unsupported_effect_measure"
+    assert _statistic_issue("P > 0.00001", source) == "unsupported_p_value"
+    assert _statistic_issue("I²=95%", source) == "unsupported_heterogeneity"
+    assert _statistic_issue("SMD 2.30", "SMD −2.30, 95% CI [1.00, 2.30]")
+    assert not _statistic_issue("MD -2.30 days", "MD = −2.30 days")
+
+
+def test_qualifications_and_pdf_measurements():
+    from wiki_research_publisher.validate import _measurement_issue, _statistic_issue, _subgroup_omitted
+
+    quote = "Subgroup analysis found no significant change in the older group."
+    assert _subgroup_omitted(quote, [ClaimBullet("Ginger improved scores.", "Overall scores improved.", "", "")])
+    assert not _subgroup_omitted(quote, [ClaimBullet("No significant benefit in older adults.", quote, "", "")])
+    assert not _measurement_issue("WMD 0.95 pg/mL", "WMD: 0.95 pg/mL")
+    assert _measurement_issue("WMD 0.95 ng/mL", "WMD: 0.95 pg/mL")
+    assert not _statistic_issue("WMD 7.91 mg/dL, 95% CI 4.41 to 11.40",
+                                "WMD: 7.91 mg/dL; 95% CI: 4.41 to Page 6 of 13 11.40")
+    assert _statistic_issue("Hedge's g = 0.2", "Hedge’s g = -0.2")
+    assert _statistic_issue("P value > 0.02", "Pvalue = 0.02")
+
+
+def test_significance_cannot_cross_null_even_when_no_p_is_reported():
+    from wiki_research_publisher.validate import _needs_statistical_review, _qualify_duration
+
+    assert _needs_statistical_review("Treatment significantly decreased SBP (MD: −6.65 mmHg; 95% CI [−11.72; 1.59]).")
+    assert not _needs_statistical_review("Treatment non-significantly reduced SBP (MD: −6.65 mmHg; 95% CI [−11.72; 1.59]).")
+    assert _needs_statistical_review("MD: 1.20 mg/L; 95% CI [0.10; 0.80].")
+    qualifier = "Follow-up was limited to a 7-day period."
+    assert _qualify_duration("After 7 days, MD 7 mg", qualifier) == "After period, MD 7 mg"
+    assert _qualify_duration("7 weeks later", qualifier) == "7 weeks later"
+
+
+def test_grade_cannot_be_transferred_from_a_list_of_unrelated_outcomes():
+    from wiki_research_publisher.validate import _mismatched_certainty
+    quote = "The evidence quality of 9 outcomes including TC, TG, LDL, body weight, BMI was low."
+    assert _mismatched_certainty("HbA1c improved with low certainty.", quote)
+    assert not _mismatched_certainty("LDL decreased with low certainty.", quote)
+    assert not _mismatched_certainty("Body weight decreased with low certainty.", quote)

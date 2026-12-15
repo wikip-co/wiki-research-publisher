@@ -13,6 +13,7 @@ from typing import Any
 from .config import PublisherConfig
 from .distill import evaluate_student, run_skill_distillation
 from .errors import PublisherError
+from .git_pr import find_open_pr_duplicate
 from .llm import AgentCLIClient, JSONLLMClient, OpenAICompatibleClient
 from .models import DraftPlan, SourcePacket
 from .pipeline import run_draft, run_publish
@@ -77,6 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # draft
     draft_p = sub.add_parser("draft", parents=[common], help="Dry-run LLM extraction, validation, and Markdown diff.")
+    draft_p.add_argument("--check-open-pr", action="store_true", help="Check for open DOI or target conflicts before sharing.")
     draft_p.add_argument("--packet", required=True, help="Path to source packet JSON (e.g. from scholar-scraper).")
     draft_p.add_argument("--repo", required=True, help="Target Markdown wiki repository root.")
     draft_p.add_argument("--domain", default="", help="Optional top-level subdirectory scope.")
@@ -171,6 +173,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 domain=args.domain,
                 include_provenance=args.provenance,
             )
+            if args.check_open_pr and res.validation.valid:
+                duplicate = find_open_pr_duplicate(Path(args.repo), [packet.doi, packet.url], target_path=plan.target_path)
+                if duplicate:
+                    _emit_json({"ok": False, "details": {"duplicate_pr": duplicate}}, compact=compact, stream=sys.stdout)
+                    return 1
             _emit_json(
                 {"ok": res.validation.valid, "result": {"plan": plan.to_dict(), "publish": res.to_dict()}},
                 compact=compact,
