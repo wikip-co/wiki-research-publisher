@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import secrets
 import subprocess
 import tempfile
 from pathlib import Path
@@ -34,25 +35,34 @@ def find_open_pr_duplicate(
     identifiers: list[str],
     *,
     repo_slug: str | None = None,
+    target_path: str = "",
 ) -> dict[str, Any] | None:
     """Check open PR titles/bodies via `gh pr list` for an already-open PR citing the same DOI/URL."""
     gh = shutil.which("gh")
     needles = [i.strip().lower() for i in identifiers if i and len(i.strip()) >= 6]
-    if not gh or not needles:
-        return None
+    if not gh:
+        raise GitPRError("Cannot check open PRs without gh")
 
-    cmd = [gh, "pr", "list", "--state", "open", "--limit", "100", "--json", "number,title,url,body"]
+    cmd = [gh, "pr", "list", "--state", "open", "--limit", "100", "--json", "number,title,url,body,files"]
     if repo_slug:
         cmd.extend(["--repo", repo_slug])
     proc = _run(cmd, cwd=repo_root, timeout=30)
     if proc.returncode != 0 or not proc.stdout.strip():
-        return None
+        raise GitPRError("Could not check open PRs")
     try:
         prs = json.loads(proc.stdout)
-    except json.JSONDecodeError:
-        return None
+    except json.JSONDecodeError as exc:
+        raise GitPRError("Invalid open PR list") from exc
+    if not isinstance(prs, list) or len(prs) >= 100:
+        raise GitPRError("Open PR list invalid or possibly truncated")
 
     for pr in prs:
+        if target_path:
+            files = pr.get("files")
+            if not isinstance(files, list) or len(files) >= 100:
+                raise GitPRError("Incomplete PR file list")
+            if any(f["path"] == target_path for f in files):
+                return {"number": pr["number"], "url": pr["url"], "matched": target_path}
         haystack = f"{pr.get('title', '')}\n{pr.get('body', '')}".lower()
         for needle in needles:
             if needle in haystack:
@@ -76,7 +86,7 @@ def publish_markdown_to_draft_pr(
 ) -> dict[str, str]:
     """Apply rendered_markdown inside an isolated git worktree, commit, and optionally open a draft PR."""
     root = repo_root.expanduser().resolve()
-    branch = branch_name or f"research/{_slugify(Path(target_rel_path).stem)}"
+    branch = branch_name or f"research/{_slugify(Path(target_rel_path).stem)}-{secrets.token_hex(4)}"
 
     with tempfile.TemporaryDirectory(prefix="wiki-publisher-wt-") as tmp_dir:
         wt_path = Path(tmp_dir) / "worktree"

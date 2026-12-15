@@ -116,35 +116,25 @@ def _insert_bullets_into_body(
         sub_heading = f"### {subsection}" if subsection else ""
         inserted = False
 
-        # 1. Try appending under existing exact subsection
-        if sub_heading:
-            for idx, line in enumerate(lines):
-                if line.strip().lower() == sub_heading.lower():
-                    insert_at = idx + 1
-                    while insert_at < len(lines) and not lines[insert_at].startswith("#"):
-                        insert_at += 1
-                    while insert_at > idx + 1 and lines[insert_at - 1].strip() == "":
-                        insert_at -= 1
-                    lines[insert_at:insert_at] = rendered_lines
-                    inserted = True
-                    break
-
-        # 2. Else insert under existing parent heading
-        if not inserted:
-            for idx, line in enumerate(lines):
-                if line.strip().lower() == heading.lower():
-                    insert_at = idx + 1
-                    while insert_at < len(lines) and not re.match(r"^##\s+", lines[insert_at]):
-                        insert_at += 1
-                    while insert_at > idx + 1 and lines[insert_at - 1].strip() == "":
-                        insert_at -= 1
-                    block = ([""] if insert_at > 0 and lines[insert_at - 1].strip() else [])
-                    if sub_heading:
-                        block.extend([sub_heading, ""])
-                    block.extend(rendered_lines)
-                    lines[insert_at:insert_at] = block
-                    inserted = True
-                    break
+        # Identically named subsections under another parent are different topics.
+        for idx, line in enumerate(lines):
+            if line.strip().casefold() != heading.casefold():
+                continue
+            end = next((i for i in range(idx+1, len(lines)) if re.match(r"^#{1,2}\s", lines[i])), len(lines))
+            child = next((i for i in range(idx+1, end)
+                          if sub_heading and lines[i].strip().casefold() == sub_heading.casefold()), None)
+            pos = end
+            if child is not None or not sub_heading:
+                start = idx if child is None else child
+                pos = next((i for i in range(start+1, end) if lines[i].startswith("#")), end)
+            while pos > idx+1 and re.fullmatch(r"\s*(?:\[\^\d+\])?\s*", lines[pos-1]):
+                pos -= 1
+            block = [sub_heading, ""] if sub_heading and child is None else []
+            if block or not lines[pos-1].startswith("- "):
+                block.insert(0, "")
+            lines[pos:pos] = [*block, *rendered_lines] + ([""] if pos < len(lines) and lines[pos].strip() else [])
+            inserted = True
+            break
 
         # 3. Else append new parent heading (and subsection) at end of main body
         if not inserted:

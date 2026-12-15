@@ -18,6 +18,9 @@ class SourcePacket:
     abstract: str = ""
     body_markdown: str = ""
     archive_url: str = ""
+    subject_scope: str = ""
+    coverage: str = ""
+    archive_sha256: str = ""
     keywords: list[str] = field(default_factory=list)
 
     @classmethod
@@ -35,6 +38,9 @@ class SourcePacket:
             abstract=str(data.get("abstract") or "").strip(),
             body_markdown=str(data.get("body_markdown") or data.get("body_text") or "").strip(),
             archive_url=str(data.get("archive_url") or "").strip(),
+            subject_scope=str(data.get("subject_scope") or "").strip(),
+            coverage=str(data.get("coverage") or "").strip(),
+            archive_sha256=str(data.get("archive_sha256") or "").strip(),
             keywords=[str(k).strip() for k in (data.get("keywords") or []) if str(k).strip()],
         )
 
@@ -50,6 +56,7 @@ class ClaimBullet:
     subsection: str = ""
     claim_kind: str = "source_finding"  # source_finding | background_fact
     evidence_scope: str = "unknown"  # human | animal | in_vitro | computational | review_summary | unknown
+    certainty_quote: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -81,6 +88,7 @@ class DraftPlan:
                     heading=str(item.get("heading") or "## Healing Properties").strip(),
                     subsection=str(item.get("subsection") or "").strip(),
                     claim_kind=str(item.get("claim_kind") or "source_finding").strip(),
+                    certainty_quote=str(item.get("certainty_quote") or "").strip(),
                     evidence_scope=str(item.get("evidence_scope") or "unknown").strip(),
                 )
             )

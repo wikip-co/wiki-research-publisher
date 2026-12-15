@@ -73,3 +73,9 @@ uv run python benchmarks/bench_llm.py --live --base-url http://127.0.0.1:8080/v1
 ## License
 
 MIT
+
+### Reviewed plans and regression tests
+
+The controller supplies scope, coverage and an archive SHA-256 in the packet. Each bullet can carry a separate verbatim certainty_quote for a GRADE finding. Use --expected-diff-sha256 on publish to pin the UTF-8 diff from a validated draft. An open PR touching the target page or citing the same source prevents another publication. The optional RESEARCH_PUBLISH_RECEIPT file is created exclusively. A local commit has local_only set and no PR URL.
+
+The distill-pr command now uses the local student twice per case, once per skill version. Cases contain packet, candidates and expected (action and target_path), with optional required and forbidden lists of text fragments. A prior plan can stand in for expected. Include both positive and intentional-skip cases. The teacher still defaults to Codex. Select --teacher local to keep proposal generation local too. Use --ledger for the rule, skill hashes and per-case results. Promotion requires --promote, net improvement, and no regressions.

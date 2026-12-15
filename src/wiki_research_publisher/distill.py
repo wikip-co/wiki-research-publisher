@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -80,6 +81,29 @@ def evaluate_regression_gate(
     return True, "improved_without_regressions", base_rate, cand_rate
 
 
+def evaluate_student(case: dict[str, Any], skill_md: str, student: JSONLLMClient) -> bool:
+    """Actually redraft with each skill. A valid skip cannot pass a positive case."""
+    from .models import SourcePacket, DraftPlan
+    from .prompts import compose_draft_prompts
+    from .validate import normalize_draft_plan, validate_draft_plan
+
+    packet = SourcePacket.from_dict(case["packet"])
+    expected = case.get("expected") or case["plan"]
+    system, user = compose_draft_prompts(packet, candidates=case.get("candidates", []),
+                                         domain=case.get("domain", ""))
+    raw = student.complete_json(system + "\nEditorial rules\n" + skill_md, user)
+    if raw.get("action") != expected["action"]:
+        return False
+    plan = normalize_draft_plan(DraftPlan.from_dict(raw), packet)
+    if plan.action == "skip":
+        return bool(plan.skip_reason)
+    if plan.target_path != expected["target_path"] or not validate_draft_plan(plan, packet).valid:
+        return False
+    text = " ".join(b.text for b in plan.bullets).casefold()
+    return (all(t.casefold() in text for t in case.get("required", []))
+            and not any(t.casefold() in text for t in case.get("forbidden", [])))
+
+
 def run_skill_distillation(
     *,
     skill_path: Path,
@@ -124,6 +148,8 @@ def run_skill_distillation(
     )
     actually_promoted = False
     if passed_gate and promote:
+        if target_skill.read_text(encoding="utf-8") != current_skill:
+            raise ConfigurationError("Skill changed during evaluation")
         target_skill.write_text(candidate_skill, encoding="utf-8")
         actually_promoted = True
 
@@ -139,5 +165,8 @@ def run_skill_distillation(
     if ledger_path is not None:
         ledger_path.parent.mkdir(parents=True, exist_ok=True)
         with ledger_path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(report.to_dict()) + "\n")
+            entry = dict(report.to_dict(), baseline_sha256=hashlib.sha256(current_skill.encode()).hexdigest(),
+                         candidate_sha256=hashlib.sha256(candidate_skill.encode()).hexdigest(),
+                         baseline_scores=baseline_scores, candidate_scores=candidate_scores)
+            handle.write(json.dumps(entry) + "\n")
     return report

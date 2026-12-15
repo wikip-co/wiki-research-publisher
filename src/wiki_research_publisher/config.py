@@ -78,7 +78,7 @@ class PublisherConfig:
         return cls(
             llm_base_url=(merged.get("LOCAL_LLM_BASE_URL", "").strip() or "http://127.0.0.1:8080/v1").rstrip("/"),
             llm_model=merged.get("LOCAL_LLM_MODEL", "").strip() or "qwen3-27b",
-            llm_api_key=merged.get("LOCAL_LLM_API_KEY", "").strip() or merged.get("OPENAI_API_KEY", "").strip(),
+            llm_api_key=merged.get("LOCAL_LLM_API_KEY", "").strip(),
             llm_timeout_seconds=float(merged.get("LOCAL_LLM_TIMEOUT_SECONDS", "300") or 300),
             llm_max_tokens=int(merged.get("LOCAL_LLM_MAX_TOKENS", "4096") or 4096),
             model_lock_path=Path(lock_raw).expanduser() if lock_raw else None,

@@ -63,6 +63,9 @@ def extract_entity_aliases(target_entity: str, source_text: str) -> set[str]:
     if not entity:
         return set()
     aliases: set[str] = {entity.lower()}
+    # Include attested singulars for plural entity titles (e.g. fatty acids).
+    if entity.lower().endswith("s") and re.search(rf"\b{re.escape(entity[:-1])}\b", source_text, re.I):
+        aliases.add(entity[:-1].lower())
     # Match explicit parenthetical definition: "<Entity> (<ABBR>)"
     escaped = re.escape(entity)
     for m in re.finditer(rf"{escaped}(?:\s+\w+){{0,2}}\s*\(([A-Z][A-Za-z0-9\-]{{1,12}})\)", source_text or "", re.IGNORECASE):
@@ -79,6 +82,8 @@ def extract_entity_aliases(target_entity: str, source_text: str) -> set[str]:
 def source_is_strictly_preclinical(packet: SourcePacket) -> bool:
     """Distinguish animal-only studies from human clinical trials or mixed-evidence reviews."""
     st = (packet.study_type or "").lower()
+    if packet.subject_scope in {"animal", "animal_only"}:
+        return True
     if "review" in st or "meta-analysis" in st or "human" in st or "randomized" in st:
         return False
     head = f"{packet.title}\n{packet.abstract}"
@@ -113,6 +118,7 @@ def split_multi_sentence_bullet(bullet: ClaimBullet) -> list[ClaimBullet]:
             subsection=bullet.subsection,
             claim_kind=bullet.claim_kind,
             evidence_scope=bullet.evidence_scope,
+            certainty_quote=bullet.certainty_quote,
         )
         for sent in sentences
     ]
@@ -147,6 +153,7 @@ def normalize_draft_plan(plan: DraftPlan, packet: SourcePacket) -> DraftPlan:
             subsection=raw_bullet.subsection.strip(),
             claim_kind=raw_bullet.claim_kind,
             evidence_scope=raw_bullet.evidence_scope,
+            certainty_quote=_norm_ws(raw_bullet.certainty_quote),
         )
 
         for single in split_multi_sentence_bullet(working):
@@ -193,6 +200,33 @@ def normalize_draft_plan(plan: DraftPlan, packet: SourcePacket) -> DraftPlan:
     return plan
 
 
+def _sample_sizes(text: str) -> set[str]:
+    """Explicit sample counts only. Leave effect sizes, dates and doses alone."""
+    return {
+        value.replace(",", "")
+        for value in re.findall(
+            r"(?<![\w.,])(\d{1,3}(?:,\d{3})+|\d+)\s+(?:patients|participants|subjects|volunteers)\b",
+            text, re.I,
+        )
+    }
+
+
+def _needs_statistical_review(text: str) -> bool:
+    """Flag simple contradictions under the conventional 0.05 threshold for review."""
+    values = re.findall(r"\bp\s*([=<])\s*(0?\.\d+)(?![\deE])", text, re.I)
+    if len(values) != 1:
+        return False
+    op, raw = values[0]
+    value = float(raw)
+    if re.search(r"\blost (?:statistical )?significance\b", text, re.I):
+        return value < 0.05 or (op == "<" and value == 0.05)
+    return (
+        op == "=" and value > 0.05
+        and bool(re.search(r"\bsignificantly\s+(?:lower|higher|increased|decreased|improved|reduced)\b", text, re.I))
+        and not re.search(r"\b(?:not|no|never)\b|non[- ]significantly", text, re.I)
+    )
+
+
 def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationReport:
     """Validate a normalized DraftPlan against strict grounding, scope, and policy invariants."""
     errors: list[str] = []
@@ -206,6 +240,9 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
         if not plan.skip_reason:
             warnings.append("skip_without_reason")
         return ValidationReport(valid=True, errors=errors, warnings=warnings)
+
+    if re.match(r"^\s*(?:retracted|withdrawn|retraction)\b", packet.title, re.I):
+        errors.append("withdrawn_source_requires_review")
 
     if not plan.target_path or not plan.target_path.endswith(".md"):
         errors.append("invalid_target_path")
@@ -233,6 +270,48 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
             errors.append(f"bullet[{idx}]:missing_source_quote")
         elif _norm_for_quote(b.source_quote) not in norm_source:
             errors.append(f"bullet[{idx}]:ungrounded_source_quote")
+
+        if b.certainty_quote and (len(b.certainty_quote) < 15 or _norm_for_quote(b.certainty_quote) not in norm_source):
+            errors.append(f"bullet[{idx}]:ungrounded_certainty_quote")
+        if packet.archive_sha256:
+            grade = re.search(r"\b(very low|low|moderate|high)[- ]certainty\b", b.text, re.I)
+            if grade and grade[1].lower() not in (b.certainty_quote + " " + b.source_quote).lower():
+                errors.append(f"bullet[{idx}]:unsupported_certainty")
+
+        counts = _sample_sizes(b.text)
+        if counts:
+            quoted = {v.replace(",", "") for v in re.findall(
+                r"(?<![\w.,])(?:\d{1,3}(?:,\d{3})+|\d+)(?!\w|[.,]\d)", b.source_quote
+            )}
+            if not counts <= quoted:
+                errors.append(f"bullet[{idx}]:sample_size_missing_from_quote")
+
+        if packet.archive_sha256:
+            def numbers(value: str) -> set[str]:
+                # Preserve the sign of negative effects, allow typographic minus signs.
+                cleaned = re.sub(r"(?<=\d),(?=\d{3}\b)", "", value.replace("−", "-"))
+                cleaned = re.sub(rf"(?<!\w){re.escape(plan.target_entity.rstrip('s'))}s?(?!\w)", "", cleaned, flags=re.I)
+                return set(re.findall(r"(?<!\w)-?\d+(?:\.\d+)?", cleaned))
+            stated = numbers(b.text)
+            quoted_numbers = numbers(b.source_quote)
+            # Magnitude in prose can repeat a signed estimate. Still require the
+            # actual negative estimate to appear in both the claim and its quote.
+            for magnitude in re.findall(r"\b(?:shortened|decreased|reduced|lowered)\b[^()]{0,70}\bby (\d+(?:\.\d+)?)", b.text, re.I):
+                if "-" + magnitude in stated & quoted_numbers:
+                    stated.discard(magnitude)
+            if not stated <= quoted_numbers:
+                errors.append(f"bullet[{idx}]:unsupported_number")
+            if re.search(r"\b(first[- ]line|should (?:take|use)|recommended dose)\b", b.text, re.I):
+                errors.append(f"bullet[{idx}]:clinical_advice")
+            if b.claim_kind != "source_finding" or b.evidence_scope == "unknown":
+                errors.append(f"bullet[{idx}]:unspecified_evidence")
+            if _needs_statistical_review(b.source_quote):
+                errors.append(f"bullet[{idx}]:conflicting_source_statistics")
+        if _needs_statistical_review(b.text):
+            errors.append(f"bullet[{idx}]:check_significance_against_results")
+
+        if b.evidence_scope == "animal" and not strictly_preclinical and not _ANIMAL_CUE_RE.search(b.text):
+            errors.append(f"bullet[{idx}]:missing_animal_species_scope")
 
         if _META_TEXT_RE.search(b.text):
             errors.append(f"bullet[{idx}]:review_meta_text")
