@@ -24,7 +24,7 @@ _META_TEXT_RE = re.compile(
     r"\b(?:this\s+review\s+(?:discusses|summarizes|examines|explores|highlights|provides)|"
     r"presented\s+in\s+this\s+review|being\s+summarized\s+in|provides\s+new\s+opportunities\s+for|"
     r"the\s+aim\s+of\s+this\s+study\s+was|this\s+study\s+aimed\s+to|"
-    r"funnel\s+plot|publication\s+bias|prisma\s+guidelines|sensitivity\s+analysis\s+confirmed)\b",
+    r"funnel\s+plot|prisma\s+guidelines|sensitivity\s+analysis\s+confirmed)\b",
     re.IGNORECASE,
 )
 
@@ -68,6 +68,8 @@ def extract_entity_aliases(target_entity: str, source_text: str) -> set[str]:
     if not entity:
         return set()
     aliases: set[str] = {entity.lower()}
+    if len(entity) >= 5 and re.search(rf"\bnano{re.escape(entity)}\b", source_text, re.I):
+        aliases.add("nano" + entity.lower())
     # Include attested singulars for plural entity titles (e.g. fatty acids).
     if entity.lower().endswith("s") and re.search(rf"\b{re.escape(entity[:-1])}\b", source_text, re.I):
         aliases.add(entity[:-1].lower())
@@ -162,12 +164,12 @@ def normalize_draft_plan(plan: DraftPlan, packet: SourcePacket) -> DraftPlan:
         )
 
         for single in split_multi_sentence_bullet(working):
-            if _META_TEXT_RE.search(single.text):
+            if not packet.archive_sha256 and _META_TEXT_RE.search(single.text):
                 plan.normalization_notes.append(f"dropped_meta_text:{single.text[:60]}")
                 continue
 
             # Enforce explicit species scope on strictly preclinical source findings
-            if strictly_preclinical and single.claim_kind == "source_finding":
+            if not packet.archive_sha256 and strictly_preclinical and single.claim_kind == "source_finding":
                 if single.evidence_scope in {"unknown", "human"}:
                     single.evidence_scope = "animal"
                 if not _ANIMAL_CUE_RE.search(single.text):
@@ -182,7 +184,7 @@ def normalize_draft_plan(plan: DraftPlan, packet: SourcePacket) -> DraftPlan:
             normalized_bullets.append(single)
 
     # Prune stray off-entity bullets when valid on-entity bullets exist
-    if aliases and len(normalized_bullets) > 1:
+    if not packet.archive_sha256 and aliases and len(normalized_bullets) > 1:
         on_entity = [
             b
             for b in normalized_bullets
@@ -216,8 +218,37 @@ def _sample_sizes(text: str) -> set[str]:
     }
 
 
+# Only pair an estimate with its adjacent two-sided 95% CI and p-value.
+# Keep tests of heterogeneity, subgroups and different endpoints separate.
+_DECIMAL = r"[+−–-]?\s*(?:\d+(?:\.\d+)?|\.\d+)"
+_INTERVAL = re.compile(
+    rf"\b(SMD|WMD|MD|RR|OR|HR)\s*[:=]?\s*{_DECIMAL}\s*(?:[a-zµμ%/]+)?[,;]\s*"
+    rf"95\s*%\s*CI\s*[:,]?\s*[\[(]?\s*({_DECIMAL})\s*(?:to|,|–|—|-)\s*({_DECIMAL})\s*"
+    r"[\])]?[;,]\s*p\s*([=<>])\s*(0?\.\d+)(?![\deE])", re.I,
+)
+
+
+def _discordant_interval(text: str) -> bool:
+    def number(value: str) -> float:
+        return float(re.sub(r"\s+", "", value).replace("−", "-").replace("–", "-"))
+
+    for measure, low, high, op, raw in _INTERVAL.findall(text):
+        null = 1 if measure.upper() in {"RR", "OR", "HR"} else 0
+        left, right, p = number(low), number(high), float(raw)
+        # Rounded bounds equal to the null are ambiguous.
+        if left > right:
+            return True
+        if left < null < right and (op in {"<", "="} and p < .05 or op == "<" and p == .05):
+            return True
+        if (right < null or left > null) and op in {">", "="} and p > .05:
+            return True
+    return False
+
+
 def _needs_statistical_review(text: str) -> bool:
     """Flag simple contradictions under the conventional 0.05 threshold for review."""
+    if _discordant_interval(text):
+        return True
     values = re.findall(r"\bp\s*([=<])\s*(0?\.\d+)(?![\deE])", text, re.I)
     if len(values) != 1:
         return False
@@ -230,6 +261,39 @@ def _needs_statistical_review(text: str) -> bool:
         and bool(re.search(r"\bsignificantly\s+(?:lower|higher|increased|decreased|improved|reduced)\b", text, re.I))
         and not re.search(r"\b(?:not|no|never)\b|non[- ]significantly", text, re.I)
     )
+
+
+# A raw mean difference is expressed on an outcome scale. A standardized
+# difference (SMD) and ratios are dimensionless and must be treated separately.
+_RAW_MD = re.compile(
+    r"\b(?:W?MD|(?:weighted )?mean difference)\s*(?:of\s*|[:=]\s*)?[−–+-]?\s*(\d+(?:\.\d+)?)", re.I,
+)
+_UNIT = (
+    r"(%|(?:[µμunmk]?g|[µμunm]?mol|[µμm]?L|[cm]?m|IU|U)(?:/(?:[mdµμ]?L|kg|g|day))?"
+    r"|mmHg|bpm|points?|units?|hours?|minutes?|seconds?|days?|weeks?|months?|years?)(?![\w/])"
+)
+_CAVEAT = re.compile(
+    r"\b(?:insufficient evidence|evidence.{0,90}?(?:limited|inconclusive)|"
+    r"(?:research|studies|trials) (?:are|is) (?:needed|required)|"
+    r"should not be interpreted|further research|more research)\b", re.I,
+)
+
+
+def _measurement_issue(text: str, quote: str) -> str:
+    for magnitude in _RAW_MD.findall(text):
+        # A unit may follow the estimate in prose ("by 1.27 days (MD -1.27)").
+        # Never borrow the units of a different number or a confidence level.
+        pattern = re.compile(rf"(?<![\d.]){re.escape(magnitude)}\s*{_UNIT}(?!\s*CI\b)", re.I)
+
+        def units(value: str) -> set[str]:
+            return {u.lower().replace("μ", "µ") for u in pattern.findall(value)}
+
+        reported = units(text)
+        if not reported:
+            return "missing_measurement_unit"
+        if not reported <= units(quote):
+            return "unsupported_measurement_unit"
+    return ""
 
 
 def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationReport:
@@ -268,6 +332,8 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
     aliases = extract_entity_aliases(plan.target_entity, source_corpus)
     strictly_preclinical = source_is_strictly_preclinical(packet)
 
+    if packet.archive_sha256 and len(plan.bullets) > 1 and all(_CAVEAT.search(b.text) for b in plan.bullets):
+        errors.append("bullet[0]:repeated_caveats_without_results")
     for idx, b in enumerate(plan.bullets):
         if len(b.text) < 15:
             errors.append(f"bullet[{idx}]:text_too_short")
@@ -315,6 +381,18 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
                 errors.append(f"bullet[{idx}]:clinical_advice")
             if b.claim_kind != "source_finding" or b.evidence_scope == "unknown":
                 errors.append(f"bullet[{idx}]:unspecified_evidence")
+            nano = rf"\bnano[- ]?{re.escape(plan.target_entity)}\b"
+            if re.search(nano, packet.title, re.I) and not re.search(nano, b.text, re.I):
+                errors.append(f"bullet[{idx}]:missing_formulation")
+            if strictly_preclinical and (b.evidence_scope == "human" or _HUMAN_CUE_RE.search(b.text)):
+                errors.append(f"bullet[{idx}]:human_claim_from_animal_evidence")
+            if packet.subject_scope == "cell" and not re.search(
+                    r"\b(?:in vitro|cells?|cellular|cell[- ]lines?|cultures?)\b", b.text, re.I):
+                errors.append(f"bullet[{idx}]:missing_cell_scope")
+            if issue := _measurement_issue(b.text, b.source_quote):
+                errors.append(f"bullet[{idx}]:{issue}")
+            if re.search(r"\bp\s*=\s*0?\.0+(?![\deE])", b.text, re.I):
+                errors.append(f"bullet[{idx}]:rounded_zero_p_value")
             if _needs_statistical_review(b.source_quote):
                 errors.append(f"bullet[{idx}]:conflicting_source_statistics")
         if _needs_statistical_review(b.text):

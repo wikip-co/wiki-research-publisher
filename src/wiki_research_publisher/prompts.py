@@ -177,6 +177,8 @@ def compose_draft_prompts(
             "Use the exact source punctuation and words for source_quote, including any statistics you use. "
             "Quote only body_excerpt. Never join text across gaps. Omit I² unless that same quote includes it. "
             "Preserve the species, named preparation and important limitations. Avoid broad safety claims. "
+            "For raw mean differences include measurement units from the quote. Prefer a measured endpoint "
+            "to repeated statements about the need for research. Include limitations such as publication bias. "
             "Only add new relevant tags. Use exactly ## Disease / Symptom Treatment or ## Healing Properties."
         )
     return system_prompt, "\n\n".join(user_parts)

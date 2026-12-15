@@ -195,8 +195,11 @@ def apply_draft_plan(
         updated_body = f"{updated_body.rstrip()}\n\n{fn_block}\n"
 
     rendered = _build_frontmatter_doc(meta, updated_body)
+    # difflib returns unterminated lines verbatim. Keep the deletion and
+    # addition separate and emit the standard marker expected by git apply.
     diff = "".join(
-        difflib.unified_diff(
+        line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
+        for line in difflib.unified_diff(
             before.splitlines(keepends=True),
             rendered.splitlines(keepends=True),
             fromfile=f"a/{plan.target_path}",

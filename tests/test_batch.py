@@ -153,21 +153,21 @@ def test_changed_diff_stops_before_git_write(tmp_path):
 
 @pytest.mark.parametrize("effect,valid", [("−1.23", True), ("1.23", False), ("−2.33", False)])
 def test_signed_pdf_effect_and_type_two_abbreviation(effect, valid):
-    source = "Ginger reduced the ﬁbrosis score by a mean difference of –1.23 in T2DM."
+    source = "Ginger reduced the ﬁbrosis score by a mean difference of –1.23 points in T2DM."
     pkt = SourcePacket(title="Results", url="", archive_sha256="abc", body_markdown=source)
     plan = DraftPlan.from_dict({"action": "update_existing", "target_path": "ginger.md", "target_entity": "Ginger",
-        "bullets": [dict(text=f"Ginger reduced fibrosis in type 2 diabetes (MD {effect}).",
+        "bullets": [dict(text=f"Ginger reduced fibrosis in type 2 diabetes (MD {effect} points).",
                          source_quote=source.replace("ﬁ", "fi"), subsection="Fibrosis", evidence_scope="human")]})
     assert validate_draft_plan(plan, pkt).valid is valid
 
 
 @pytest.mark.parametrize("body,effect,valid", [(True, "−1.23", True), (True, "1.23", False), (False, "−1.23", False)])
 def test_only_archive_body_and_correct_sign_count(body, effect, valid):
-    quote = "Ginger reduced fibrosis by a mean difference of − 1.23."
+    quote = "Ginger reduced fibrosis by a mean difference of − 1.23 points."
     pkt = SourcePacket(title="Results", url="", archive_sha256="abc", abstract=quote,
                        body_markdown=quote if body else "An unrelated paper.")
     plan = DraftPlan.from_dict({"action": "update_existing", "target_path": "ginger.md", "target_entity": "Ginger",
-        "bullets": [dict(text=f"Ginger reduced fibrosis (MD {effect}).", source_quote=quote,
+        "bullets": [dict(text=f"Ginger reduced fibrosis (MD {effect} points).", source_quote=quote,
                          subsection="Fibrosis", evidence_scope="human")]})
     assert validate_draft_plan(plan, pkt).valid is valid
 
@@ -183,3 +183,72 @@ def test_focused_windows_keep_gaps_and_late_discussion(monkeypatch):
     assert len(excerpt) < 28000 and excerpt.count("[excerpt gap]") == 2
     assert all(s in excerpt for s in ("Summary", "Results signal", "Limitations"))
     assert len(build_bounded_source_packet(packet, max_body_chars=100)["body_excerpt"]) < 120
+
+
+@pytest.mark.parametrize("estimate,expected", [
+    ("MD −4.6 mg/dL", ""),
+    ("MD −4.6", "missing_measurement_unit"),
+    ("MD −4.6 mmol/L", "unsupported_measurement_unit"),
+    ("SMD −4.6", ""),
+])
+def test_raw_difference_units(estimate, expected):
+    from wiki_research_publisher.validate import _measurement_issue
+    assert _measurement_issue(f"Glucose ({estimate}, 95% CI [−6, −3], I² = 45%).",
+                              "Glucose MD −4.6 mg/dL in adults.") == expected
+
+
+def test_repeated_limits_and_rounded_p_are_reviewed():
+    quotes = ["Evidence for ginger was limited.", "Further research on ginger is needed.",
+              "Ginger lowered the score (p = 0.000)."]
+    packet = SourcePacket(title="Trial", url="", archive_sha256="abc", body_markdown=" ".join(quotes))
+    def errors(items):
+        plan = DraftPlan.from_dict({"action": "update_existing", "target_path": "ginger.md", "target_entity": "Ginger",
+            "bullets": [dict(text=t, source_quote=t, subsection="Pain", evidence_scope="human") for t in items]})
+        return validate_draft_plan(plan, packet).errors
+    assert not errors(quotes[:1])
+    assert "bullet[0]:repeated_caveats_without_results" in errors(quotes[:2])
+    assert "bullet[0]:rounded_zero_p_value" in errors(quotes[2:])
+
+
+def test_formulation_and_cell_scope_must_survive_paraphrase():
+    quote = "Nanocurcumin had no effect on cultured cells."
+    def check(text, scope):
+        packet = SourcePacket(title="Nanocurcumin study", url="", archive_sha256="abc",
+                              body_markdown=quote, subject_scope=scope)
+        plan = DraftPlan.from_dict({"action": "update_existing", "target_path": "curcumin.md",
+            "target_entity": "Curcumin", "bullets": [dict(text=text, source_quote=quote,
+            subsection="Growth", evidence_scope=scope)]})
+        return validate_draft_plan(plan, packet).errors
+    assert not check(quote, "cell")
+    assert "bullet[0]:missing_cell_scope" in check("Nanocurcumin had no effect on growth.", "cell")
+    assert "bullet[0]:missing_formulation" in check("Curcumin had no effect on cultured cells.", "cell")
+
+
+def test_archive_normalization_keeps_caveats_and_does_not_relabel_human_claims():
+    from wiki_research_publisher.validate import normalize_draft_plan
+    body = "Ginger improved the score in mice. Mortality was unchanged."
+    pkt = SourcePacket(title="Ginger in mice", url="", archive_sha256="abc", body_markdown=body, subject_scope="animal")
+    plan = DraftPlan.from_dict({"action": "update_existing", "target_path": "ginger.md", "target_entity": "Ginger",
+        "bullets": [dict(text="Ginger improved the score in patients.", source_quote=body, evidence_scope="human"),
+                    dict(text="Mortality was unchanged.", source_quote="Mortality was unchanged.", evidence_scope="animal"),
+                    dict(text="Ginger results in mice may reflect publication bias.", source_quote=body, evidence_scope="animal")]})
+    normalized = normalize_draft_plan(plan, pkt)
+    assert len(normalized.bullets) == 3
+    assert normalized.bullets[0].evidence_scope == "human"
+    errors = validate_draft_plan(normalized, pkt).errors
+    assert "bullet[0]:human_claim_from_animal_evidence" in errors
+    assert "bullet[1]:missing_entity_mention" in errors
+
+
+@pytest.mark.parametrize("text,issue", [
+    ("MD: −853.1 mg/dL, 95% CI: −3581.93 to 1875.73; p < 0.001", True),
+    ("SMD = −2.22, 95% CI [−3.09, −1.35], p = 0.06", True),
+    ("RR = 0.54; 95% CI, 0.12 to 2.42; P = 0.42", False),
+    ("OR 0.64, 95% CI 0.56–1.23, p = 0.02", True),
+    ("HR 1.75, 95% CI 1.0–2.74, p = 0.047", False),
+    ("MD −4.0, 95% CI −8.0 to 1.0; I²=87%, p < 0.001", False),
+    ("SMD −0.34, 95% CI −0.57 to −0.18; P<0.05", False),
+])
+def test_interval_and_p_must_refer_to_the_same_result(text, issue):
+    from wiki_research_publisher.validate import _needs_statistical_review
+    assert _needs_statistical_review(text) is issue
