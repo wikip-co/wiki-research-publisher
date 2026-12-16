@@ -208,3 +208,16 @@ def test_disease_identifier_requires_attested_wording():
     assert validate_draft_plan(plan, matched).valid
     plan.bullets[0].text += " Pain dropped by 2 points."
     assert not validate_draft_plan(plan, matched).valid
+
+
+def test_explicit_animal_review_scope():
+    quote = "In these experiments ginger reduced swelling."
+    packet = SourcePacket(title="Animal models of inflammation", url="https://example.org",
+                          archive_sha256="f"*64, body_markdown=quote, subject_scope="animal")
+    bullet = ClaimBullet(text="In a meta-analysis of animal studies, ginger reduced swelling.",
+                         source_quote=quote, evidence_scope="animal", subsection="Swelling")
+    plan = DraftPlan(action="update_existing", target_entity="Ginger", target_path="ginger.md",
+                     study_type="Study", bullets=[bullet])
+    assert validate_draft_plan(plan, packet).valid
+    bullet.text = "Ginger reduced swelling. Animal studies are needed."
+    assert not validate_draft_plan(plan, packet).valid
