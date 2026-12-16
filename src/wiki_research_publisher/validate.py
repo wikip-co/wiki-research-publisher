@@ -468,6 +468,23 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
     identifiers = [label for label in ("COVID-19", "SARS-CoV-2", "type 2 diabetes")
                    if re.search(rf"\b{re.escape(label)}\b", overview, re.I)]
     for idx, b in enumerate(plan.bullets):
+        if b.claim_kind == "background_fact":
+            # Cite the verified secondary source. A marker alone cannot establish
+            # that the underlying research has been checked independently.
+            marker = re.search(r"\[\s*\d{1,3}(?:\s*[,–-]\s*\d{1,3})*\s*\]|\([^()]{0,75}\b(?:19|20)\d{2}[a-z]?\)",
+                               b.source_quote)
+            page = rf"(?<!\w){re.escape(plan.target_entity)}(?!\w)"
+            section = re.search(r"(?:^|#{1,6}\s+|[.!?]\s+)(?:1\.?\s+)?(?:Introduction|Background)\b",
+                                packet.body_markdown[:16000], re.I)
+            intro = ""
+            if section:
+                intro = re.split(r"#{1,6}\s+|[.!?]\s+(?:Methods|Materials and methods|Results|Discussion|References|Bibliography)\b",
+                                 packet.body_markdown[section.end():section.end()+14000], maxsplit=1, flags=re.I)[0]
+            if (not packet.archive_sha256 or packet.coverage != "full" or not marker
+                    or len(plan.bullets) != 1 or b.evidence_scope != "review_summary"
+                    or b.source_quote not in intro or not re.search(page, b.source_quote, re.I)
+                    or not re.search(page, b.text, re.I) or re.search(r"[\d\[\]<>]", b.text)):
+                errors.append(f"bullet[{idx}]:unverified_background")
         if len(b.text) < 15:
             errors.append(f"bullet[{idx}]:text_too_short")
         if issue := _overclaim(b.text, b.source_quote):
@@ -518,7 +535,7 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
                 errors.append(f"bullet[{idx}]:unsupported_number")
             if re.search(r"\b(first[- ]line|should (?:take|use)|recommended dose)\b", b.text, re.I):
                 errors.append(f"bullet[{idx}]:clinical_advice")
-            if b.claim_kind != "source_finding" or b.evidence_scope == "unknown":
+            if b.claim_kind not in {"source_finding", "background_fact"} or b.evidence_scope == "unknown":
                 errors.append(f"bullet[{idx}]:unspecified_evidence")
             nano = rf"\bnano[- ]?{re.escape(plan.target_entity)}\b"
             if re.search(nano, packet.title, re.I) and not re.search(nano, b.text, re.I):

@@ -113,7 +113,11 @@ def _insert_bullets_into_body(
     for (heading, subsection), group_bullets in grouped.items():
         rendered_lines = []
         for b in group_bullets:
-            bullet_line = f"- {b.text}[^{fn_num}]"
+            prefix = ""
+            if b.claim_kind == "background_fact":
+                prefix = ("**Background from cited research.** The article summarizes earlier work. "
+                          "The original study was not independently checked. ")
+            bullet_line = f"- {prefix}{b.text}[^{fn_num}]"
             if include_provenance:
                 safe_quote = b.source_quote.replace("-->", "->")[:160]
                 bullet_line += f" <!-- provenance | scope={b.evidence_scope} | quote={safe_quote} -->"
