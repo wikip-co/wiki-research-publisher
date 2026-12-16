@@ -68,6 +68,10 @@ def extract_entity_aliases(target_entity: str, source_text: str) -> set[str]:
     if not entity:
         return set()
     aliases: set[str] = {entity.lower()}
+    # Hyphens in a wiki title can separate words. Require the spaced form in the source.
+    spaced = entity.replace("-", " ")
+    if spaced != entity and re.search(rf"(?<!\w){re.escape(spaced)}(?!\w)", source_text, re.I):
+        aliases.add(spaced.lower())
     if len(entity) >= 5 and re.search(rf"\bnano{re.escape(entity)}\b", source_text, re.I):
         aliases.add("nano" + entity.lower())
     if entity.casefold() == "bee propolis" and re.search(r"\bpropolis\b", source_text, re.I):
@@ -345,7 +349,7 @@ def _measurement_issue(text: str, quote: str) -> str:
         # Never borrow the units of a different number or a confidence level.
         pattern = re.compile(rf"(?<![\d.]){re.escape(magnitude)}\s*{_UNIT}(?!\s*CI\b)", re.I)
 
-        def units(value: str) -> set[str]:
+        def units(value: str, pattern=pattern) -> set[str]:
             return {u.lower().replace("μ", "µ") for u in pattern.findall(value)}
 
         reported = units(text)
@@ -491,13 +495,13 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
                 errors.append(f"bullet[{idx}]:sample_size_missing_from_quote")
 
         if packet.archive_sha256:
-            def numbers(value: str) -> set[str]:
+            def numbers(value: str, source_quote=b.source_quote) -> set[str]:
                 # Preserve the sign of negative effects, allow typographic minus signs.
                 cleaned = re.sub(r"(?<=\d),(?=\d{3}\b)", "", value.replace("−", "-"))
                 cleaned = re.sub(r"(?<!\d)-\s+(?=\d)", "-", cleaned)
                 # Distinguish an en dash used as a minus from a numeric range.
                 cleaned = re.sub(r"(?<!\d)–\s*(?=\d)", "-", cleaned)
-                if re.search(r"\b(?:T2D(?:M)?|type[ -]2 diabetes)\b", b.source_quote + " " + packet.title, re.I):
+                if re.search(r"\b(?:T2D(?:M)?|type[ -]2 diabetes)\b", source_quote + " " + packet.title, re.I):
                     cleaned = re.sub(r"\btype[ -]2 diabetes\b", "T2D", cleaned, flags=re.I)
                 cleaned = re.sub(rf"(?<!\w){re.escape(plan.target_entity.rstrip('s'))}s?(?!\w)", "", cleaned, flags=re.I)
                 for label in identifiers:

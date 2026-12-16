@@ -112,7 +112,11 @@ def test_effects_cannot_borrow_statistics_from_a_different_measure():
 
 
 def test_qualifications_and_pdf_measurements():
-    from wiki_research_publisher.validate import _measurement_issue, _statistic_issue, _subgroup_omitted
+    from wiki_research_publisher.validate import (
+        _measurement_issue,
+        _statistic_issue,
+        _subgroup_omitted,
+    )
 
     quote = "Subgroup analysis found no significant change in the older group."
     assert _subgroup_omitted(quote, [ClaimBullet("Ginger improved scores.", "Overall scores improved.", "", "")])
@@ -163,3 +167,10 @@ def test_outcome_instrument_must_be_in_its_own_quote():
     quote = "Treatment led to higher BBB test scores."
     assert _overclaim("The BBS test improved.", quote) == "outcome_instrument_review"
     assert not _overclaim("The BBB test improved.", quote)
+
+
+def test_hyphenated_entity_needs_spaced_form_in_paper():
+    from wiki_research_publisher.validate import extract_entity_aliases
+
+    assert "coenzyme q10" in extract_entity_aliases("Coenzyme-Q10", "Coenzyme Q10 trial")
+    assert "coenzyme q10" not in extract_entity_aliases("Coenzyme-Q10", "Coenzyme Q100 trial")
