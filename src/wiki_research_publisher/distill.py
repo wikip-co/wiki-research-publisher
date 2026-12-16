@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -83,7 +83,7 @@ def evaluate_regression_gate(
 
 def evaluate_student(case: dict[str, Any], skill_md: str, student: JSONLLMClient) -> bool:
     """Actually redraft with each skill. A valid skip cannot pass a positive case."""
-    from .models import SourcePacket, DraftPlan
+    from .models import DraftPlan, SourcePacket
     from .prompts import compose_draft_prompts
     from .validate import normalize_draft_plan, validate_draft_plan
 

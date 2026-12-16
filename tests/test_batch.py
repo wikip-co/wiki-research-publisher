@@ -85,8 +85,8 @@ def test_scope_for_animal_meta_analysis():
 
 
 def test_parent_specific_and_above_standalone_reference():
-    from wiki_research_publisher.render import _insert_bullets_into_body
     from wiki_research_publisher.models import ClaimBullet
+    from wiki_research_publisher.render import _insert_bullets_into_body
     initial = "## First\n### Pain\nOld\n## Second\n### Pain\nOther\n\n[^2]\n\n[^1]: A\n[^2]: B"
     result = _insert_bullets_into_body(initial, [ClaimBullet("Test.", "", "## Second", "Pain")], fn_num=3)
     assert result.index("Other") < result.index("Test.") < result.index("[^2]")
@@ -140,8 +140,8 @@ def test_signed_magnitude_grade_and_evidence():
 
 
 def test_changed_diff_stops_before_git_write(tmp_path):
-    from wiki_research_publisher.pipeline import run_publish
     from wiki_research_publisher.errors import PlanValidationError
+    from wiki_research_publisher.pipeline import run_publish
     quote = "Ginger supplementation reduced nausea."
     pkt = SourcePacket(title="Results", url="", abstract=quote)
     plan = {"action": "create_new", "target_path": "ginger.md", "target_entity": "Ginger",
