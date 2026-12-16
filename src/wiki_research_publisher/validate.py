@@ -459,6 +459,10 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
         errors.append("bullet[0]:repeated_caveats_without_results")
     if packet.archive_sha256 and _subgroup_omitted(packet.body_markdown[:8500], plan.bullets):
         errors.append("subgroup_null_review")
+    # Numeric disease names in verified context are labels, never effect sizes.
+    overview = packet.title + " " + packet.body_markdown[:5200]
+    identifiers = [label for label in ("COVID-19", "SARS-CoV-2", "type 2 diabetes")
+                   if re.search(rf"\b{re.escape(label)}\b", overview, re.I)]
     for idx, b in enumerate(plan.bullets):
         if len(b.text) < 15:
             errors.append(f"bullet[{idx}]:text_too_short")
@@ -496,6 +500,8 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
                 if re.search(r"\b(?:T2D(?:M)?|type[ -]2 diabetes)\b", b.source_quote + " " + packet.title, re.I):
                     cleaned = re.sub(r"\btype[ -]2 diabetes\b", "T2D", cleaned, flags=re.I)
                 cleaned = re.sub(rf"(?<!\w){re.escape(plan.target_entity.rstrip('s'))}s?(?!\w)", "", cleaned, flags=re.I)
+                for label in identifiers:
+                    cleaned = re.sub(rf"\b{re.escape(label)}\b(?![.]\d)", "condition", cleaned, flags=re.I)
                 return set(re.findall(r"(?<!\w)-?\d+(?:\.\d+)?", cleaned))
             stated = numbers(_qualify_duration(b.text, b.certainty_quote))
             quoted_numbers = numbers(b.source_quote)

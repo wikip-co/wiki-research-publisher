@@ -234,14 +234,16 @@ def validate_rendered_markdown(markdown: str) -> list[str]:
         errors.append(f"rendered:undefined_footnotes:{','.join(missing)}")
 
     # Detect empty heading stubs (a heading immediately followed by another heading of same/higher level or EOF)
-    lines = [line.strip() for line in body.splitlines() if line.strip()]
+    # A trailing bibliography cannot fill a previously empty section.
+    main = _FOOTNOTE_DEF_RE.split(body, maxsplit=1)[0]
+    lines = [line.strip() for line in main.splitlines() if line.strip()]
     for idx, line in enumerate(lines):
         m = re.match(r"^(#{2,4})\s+", line)
         if not m:
             continue
         level = len(m.group(1))
         if idx + 1 >= len(lines):
-            errors.append(f"rendered:empty_trailing_heading:{line}")
+            errors.append(f"rendered:empty_heading_stub:{line}")
         else:
             nxt = re.match(r"^(#{2,4})\s+", lines[idx + 1])
             if nxt and len(nxt.group(1)) <= level:

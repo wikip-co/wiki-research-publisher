@@ -142,3 +142,10 @@ def test_evidence_notes_are_visible_and_keep_doi():
         block = render_footnote_block(2, packet)
         assert ("Evidence note" in block) == bool(note)
         assert note in block and "https://doi.org/10.1000/paper" in block
+
+
+def test_footnotes_do_not_fill_an_empty_heading():
+    base = "---\ntitle: A\n---\n## Empty\n"
+    footnote = "\n[^1]: Previous work\n"
+    assert validate_rendered_markdown(base + footnote) == ["rendered:empty_heading_stub:## Empty"]
+    assert validate_rendered_markdown(base + "## Next\nText." + footnote) == validate_rendered_markdown(base + footnote)

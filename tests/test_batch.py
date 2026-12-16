@@ -252,3 +252,15 @@ def test_archive_normalization_keeps_caveats_and_does_not_relabel_human_claims()
 def test_interval_and_p_must_refer_to_the_same_result(text, issue):
     from wiki_research_publisher.validate import _needs_statistical_review
     assert _needs_statistical_review(text) is issue
+
+
+@pytest.mark.parametrize("detail,valid", [("type 2 diabetes", True), ("type 1 diabetes", False),
+                                          ("type 2 diabetes for 2 days", False), ("COVID-19", False)])
+def test_verified_disease_identifier_is_not_a_measurement(detail, valid):
+    quote = "Ginger reduced nausea compared with placebo."
+    pkt = SourcePacket(title="Ginger trial", url="", archive_sha256="abc",
+                       body_markdown="Participants had type 2 diabetes. " + quote)
+    plan = DraftPlan.from_dict({"action": "update_existing", "target_path": "ginger.md", "target_entity": "Ginger",
+        "bullets": [dict(text=f"Ginger reduced nausea in adults with {detail}.",
+                         source_quote=quote, subsection="Nausea", evidence_scope="human")]})
+    assert validate_draft_plan(plan, pkt).valid is valid
