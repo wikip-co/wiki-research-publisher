@@ -174,3 +174,37 @@ def test_hyphenated_entity_needs_spaced_form_in_paper():
 
     assert "coenzyme q10" in extract_entity_aliases("Coenzyme-Q10", "Coenzyme Q10 trial")
     assert "coenzyme q10" not in extract_entity_aliases("Coenzyme-Q10", "Coenzyme Q100 trial")
+
+
+def test_archived_outcome_keeps_qualification_attached():
+    quote = "In cultured cells, ginger reduced oxidative stress."
+    packet = SourcePacket(title="Cell study", url="https://example.org", archive_sha256="d"*64,
+                          body_markdown=quote, subject_scope="cell")
+    plan = DraftPlan(action="update_existing", target_entity="Ginger", target_path="ginger.md",
+                     study_type="Study", bullets=[ClaimBullet(
+                         text=quote+" The mechanism remains uncertain.", source_quote=quote,
+                         evidence_scope="in_vitro", subsection="Oxidative stress")])
+    normalized = normalize_draft_plan(plan, packet)
+    assert len(normalized.bullets) == 1
+    assert normalized.bullets[0].text.endswith("remains uncertain.")
+    assert validate_draft_plan(normalized, packet).valid
+    normalized.bullets[0].text += " Effects persisted for 17 days."
+    assert any("unsupported_number" in e for e in validate_draft_plan(normalized, packet).errors)
+    normalized.bullets[0].text = quote+" The source quote did not report duration."
+    assert any("editorial_language" in e for e in validate_draft_plan(normalized, packet).errors)
+
+
+def test_disease_identifier_requires_attested_wording():
+    quote = "Ginger reduced pain in study participants."
+    packet = SourcePacket(title="Type 2 diabetes trial", url="https://example.org", archive_sha256="e"*64,
+                          body_markdown=quote)
+    plan = DraftPlan(action="update_existing", target_entity="Ginger", target_path="ginger.md",
+                     study_type="Study", bullets=[ClaimBullet(
+                         text="Ginger reduced pain in adults with type 2 diabetic neuropathy.", source_quote=quote,
+                         evidence_scope="human", subsection="Pain")])
+    assert not validate_draft_plan(plan, packet).valid
+    matched = SourcePacket(title="Type 2 diabetic neuropathy trial", url=packet.url,
+                           archive_sha256=packet.archive_sha256, body_markdown=quote)
+    assert validate_draft_plan(plan, matched).valid
+    plan.bullets[0].text += " Pain dropped by 2 points."
+    assert not validate_draft_plan(plan, matched).valid

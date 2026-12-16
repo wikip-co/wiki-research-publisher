@@ -169,7 +169,10 @@ def normalize_draft_plan(plan: DraftPlan, packet: SourcePacket) -> DraftPlan:
             certainty_quote=_norm_ws(raw_bullet.certainty_quote),
         )
 
-        for single in split_multi_sentence_bullet(working):
+        # One archived record owns its finding and any immediately following
+        # qualification. Splitting duplicates evidence or detaches the caveat.
+        units = [working] if packet.archive_sha256 else split_multi_sentence_bullet(working)
+        for single in units:
             if not packet.archive_sha256 and _META_TEXT_RE.search(single.text):
                 plan.normalization_notes.append(f"dropped_meta_text:{single.text[:60]}")
                 continue
@@ -465,7 +468,7 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
         errors.append("subgroup_null_review")
     # Numeric disease names in verified context are labels, never effect sizes.
     overview = packet.title + " " + packet.body_markdown[:5200]
-    identifiers = [label for label in ("COVID-19", "SARS-CoV-2", "type 2 diabetes")
+    identifiers = [label for label in ("COVID-19", "SARS-CoV-2", "type 2 diabetes", "type 2 diabetic")
                    if re.search(rf"\b{re.escape(label)}\b", overview, re.I)]
     for idx, b in enumerate(plan.bullets):
         if b.claim_kind == "background_fact":
@@ -535,6 +538,8 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
                 errors.append(f"bullet[{idx}]:unsupported_number")
             if re.search(r"\b(first[- ]line|should (?:take|use)|recommended dose)\b", b.text, re.I):
                 errors.append(f"bullet[{idx}]:clinical_advice")
+            if re.search(r"\b(?:source quote|provided excerpt|selected passage|the prompt)\b", b.text, re.I):
+                errors.append(f"bullet[{idx}]:editorial_language")
             if b.claim_kind not in {"source_finding", "background_fact"} or b.evidence_scope == "unknown":
                 errors.append(f"bullet[{idx}]:unspecified_evidence")
             nano = rf"\bnano[- ]?{re.escape(plan.target_entity)}\b"
