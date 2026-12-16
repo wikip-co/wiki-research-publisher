@@ -118,3 +118,34 @@ def test_render_footnote_omits_local_file_archive_urls() -> None:
     )
     fn_public = render_footnote_block(2, public_pkt)
     assert "**Copy:** [archive](https://drive.proton.me/urls/PUBLIC1)" in fn_public
+
+
+def test_unterminated_page_diff_applies_byte_for_byte(tmp_path):
+    import subprocess
+
+    existing = "---\ntitle: Ginger\n---\n\n## Healing Properties\n\n### Nausea\n\n- First entry."
+    packet = SourcePacket(title="Trial", url="https://example.org/paper", doi="10.1234/ginger")
+    plan = DraftPlan(action="update_existing", target_path="ginger.md", target_entity="Ginger",
+                     bullets=[ClaimBullet(text="Ginger reduced nausea.", source_quote="Ginger reduced nausea.",
+                                          heading="## Healing Properties", subsection="Nausea")])
+    rendered, _, diff = apply_draft_plan(existing, plan, packet)
+    path = tmp_path / plan.target_path
+    path.write_text(existing)
+    subprocess.run(["git", "apply", "-"], cwd=tmp_path, input=diff, text=True, check=True)
+    assert path.read_bytes() == rendered.encode()
+
+
+def test_evidence_notes_are_visible_and_keep_doi():
+    from wiki_research_publisher.render import render_footnote_block
+    for coverage, note in (("abstract", "from the abstract"), ("limited", "could not be verified"), ("full", "")):
+        packet = SourcePacket("Study", "https://example.org", doi="10.1000/paper", coverage=coverage)
+        block = render_footnote_block(2, packet)
+        assert ("Evidence note" in block) == bool(note)
+        assert note in block and "https://doi.org/10.1000/paper" in block
+
+
+def test_footnotes_do_not_fill_an_empty_heading():
+    base = "---\ntitle: A\n---\n## Empty\n"
+    footnote = "\n[^1]: Previous work\n"
+    assert validate_rendered_markdown(base + footnote) == ["rendered:empty_heading_stub:## Empty"]
+    assert validate_rendered_markdown(base + "## Next\nText." + footnote) == validate_rendered_markdown(base + footnote)

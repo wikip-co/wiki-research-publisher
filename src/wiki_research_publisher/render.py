@@ -74,6 +74,12 @@ def render_footnote_block(fn_num: int, packet: SourcePacket, *, study_type: str 
         lines.append(f"**Author(s):** {', '.join(packet.authors[:10])}<br>")
     if packet.institutions:
         lines.append(f"**Institution(s):** {', '.join(packet.institutions[:5])}<br>")
+    if packet.coverage == "abstract":
+        lines.append("**Evidence note:** These findings come from the abstract. "
+                     "We could not check the full methods or results. See the linked study for details.<br>")
+    elif packet.coverage == "limited":
+        lines.append("**Evidence note:** This summary reports the authors’ findings. "
+                     "Some outcome details could not be verified. See the linked study for context.<br>")
     archive = (packet.archive_url or "").strip()
     if archive.startswith(("https://", "http://")):
         lines.append(f"**Copy:** [archive]({archive})")
@@ -107,7 +113,11 @@ def _insert_bullets_into_body(
     for (heading, subsection), group_bullets in grouped.items():
         rendered_lines = []
         for b in group_bullets:
-            bullet_line = f"- {b.text}[^{fn_num}]"
+            prefix = ""
+            if b.claim_kind == "background_fact":
+                prefix = ("**Background from cited research.** The article summarizes earlier work. "
+                          "The original study was not independently checked. ")
+            bullet_line = f"- {prefix}{b.text}[^{fn_num}]"
             if include_provenance:
                 safe_quote = b.source_quote.replace("-->", "->")[:160]
                 bullet_line += f" <!-- provenance | scope={b.evidence_scope} | quote={safe_quote} -->"
@@ -116,35 +126,25 @@ def _insert_bullets_into_body(
         sub_heading = f"### {subsection}" if subsection else ""
         inserted = False
 
-        # 1. Try appending under existing exact subsection
-        if sub_heading:
-            for idx, line in enumerate(lines):
-                if line.strip().lower() == sub_heading.lower():
-                    insert_at = idx + 1
-                    while insert_at < len(lines) and not lines[insert_at].startswith("#"):
-                        insert_at += 1
-                    while insert_at > idx + 1 and lines[insert_at - 1].strip() == "":
-                        insert_at -= 1
-                    lines[insert_at:insert_at] = rendered_lines
-                    inserted = True
-                    break
-
-        # 2. Else insert under existing parent heading
-        if not inserted:
-            for idx, line in enumerate(lines):
-                if line.strip().lower() == heading.lower():
-                    insert_at = idx + 1
-                    while insert_at < len(lines) and not re.match(r"^##\s+", lines[insert_at]):
-                        insert_at += 1
-                    while insert_at > idx + 1 and lines[insert_at - 1].strip() == "":
-                        insert_at -= 1
-                    block = ([""] if insert_at > 0 and lines[insert_at - 1].strip() else [])
-                    if sub_heading:
-                        block.extend([sub_heading, ""])
-                    block.extend(rendered_lines)
-                    lines[insert_at:insert_at] = block
-                    inserted = True
-                    break
+        # Identically named subsections under another parent are different topics.
+        for idx, line in enumerate(lines):
+            if line.strip().casefold() != heading.casefold():
+                continue
+            end = next((i for i in range(idx+1, len(lines)) if re.match(r"^#{1,2}\s", lines[i])), len(lines))
+            child = next((i for i in range(idx+1, end)
+                          if sub_heading and lines[i].strip().casefold() == sub_heading.casefold()), None)
+            pos = end
+            if child is not None or not sub_heading:
+                start = idx if child is None else child
+                pos = next((i for i in range(start+1, end) if lines[i].startswith("#")), end)
+            while pos > idx+1 and re.fullmatch(r"\s*(?:\[\^\d+\])?\s*", lines[pos-1]):
+                pos -= 1
+            block = [sub_heading, ""] if sub_heading and child is None else []
+            if block or not lines[pos-1].startswith("- "):
+                block.insert(0, "")
+            lines[pos:pos] = [*block, *rendered_lines] + ([""] if pos < len(lines) and lines[pos].strip() else [])
+            inserted = True
+            break
 
         # 3. Else append new parent heading (and subsection) at end of main body
         if not inserted:
@@ -205,8 +205,11 @@ def apply_draft_plan(
         updated_body = f"{updated_body.rstrip()}\n\n{fn_block}\n"
 
     rendered = _build_frontmatter_doc(meta, updated_body)
+    # difflib returns unterminated lines verbatim. Keep the deletion and
+    # addition separate and emit the standard marker expected by git apply.
     diff = "".join(
-        difflib.unified_diff(
+        line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
+        for line in difflib.unified_diff(
             before.splitlines(keepends=True),
             rendered.splitlines(keepends=True),
             fromfile=f"a/{plan.target_path}",
@@ -235,14 +238,16 @@ def validate_rendered_markdown(markdown: str) -> list[str]:
         errors.append(f"rendered:undefined_footnotes:{','.join(missing)}")
 
     # Detect empty heading stubs (a heading immediately followed by another heading of same/higher level or EOF)
-    lines = [line.strip() for line in body.splitlines() if line.strip()]
+    # A trailing bibliography cannot fill a previously empty section.
+    main = _FOOTNOTE_DEF_RE.split(body, maxsplit=1)[0]
+    lines = [line.strip() for line in main.splitlines() if line.strip()]
     for idx, line in enumerate(lines):
         m = re.match(r"^(#{2,4})\s+", line)
         if not m:
             continue
         level = len(m.group(1))
         if idx + 1 >= len(lines):
-            errors.append(f"rendered:empty_trailing_heading:{line}")
+            errors.append(f"rendered:empty_heading_stub:{line}")
         else:
             nxt = re.match(r"^(#{2,4})\s+", lines[idx + 1])
             if nxt and len(nxt.group(1)) <= level:

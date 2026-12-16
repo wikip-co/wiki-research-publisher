@@ -72,7 +72,7 @@ def test_run_draft_and_local_publish_in_isolated_worktree(tmp_path: Path) -> Non
         push_and_pr=False,
     )
     assert pub.published is True
-    assert pub.branch == "research/ginger"
+    assert pub.branch.startswith("research/ginger-")
     assert len(pub.commit_sha) == 40
     # Main working tree remains completely clean and untouched
     status = subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True, text=True, check=True)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Sequence
 from dataclasses import replace
@@ -10,8 +11,9 @@ from pathlib import Path
 from typing import Any
 
 from .config import PublisherConfig
-from .distill import run_skill_distillation
+from .distill import evaluate_student, run_skill_distillation
 from .errors import PublisherError
+from .git_pr import find_open_pr_duplicate
 from .llm import AgentCLIClient, JSONLLMClient, OpenAICompatibleClient
 from .models import DraftPlan, SourcePacket
 from .pipeline import run_draft, run_publish
@@ -76,6 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # draft
     draft_p = sub.add_parser("draft", parents=[common], help="Dry-run LLM extraction, validation, and Markdown diff.")
+    draft_p.add_argument("--check-open-pr", action="store_true", help="Check for open DOI or target conflicts before sharing.")
     draft_p.add_argument("--packet", required=True, help="Path to source packet JSON (e.g. from scholar-scraper).")
     draft_p.add_argument("--repo", required=True, help="Target Markdown wiki repository root.")
     draft_p.add_argument("--domain", default="", help="Optional top-level subdirectory scope.")
@@ -95,6 +98,7 @@ def build_parser() -> argparse.ArgumentParser:
     pub_p.add_argument("--base-branch", default="main")
     pub_p.add_argument("--repo-slug", help="Optional GitHub owner/repo slug for gh CLI.")
     pub_p.add_argument("--local-only", action="store_true", help="Commit to isolated branch without pushing or opening PR.")
+    pub_p.add_argument("--expected-diff-sha256", default="", help="Stop before any git write if the approved diff changed.")
     pub_p.add_argument("--ready", action="store_true", help="Open PR as ready-for-review instead of draft.")
     pub_p.add_argument("--provenance", action="store_true", help="Include inline HTML provenance comments.")
 
@@ -169,6 +173,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 domain=args.domain,
                 include_provenance=args.provenance,
             )
+            if args.check_open_pr and res.validation.valid:
+                duplicate = find_open_pr_duplicate(Path(args.repo), [packet.doi, packet.url], target_path=plan.target_path)
+                if duplicate:
+                    _emit_json({"ok": False, "details": {"duplicate_pr": duplicate}}, compact=compact, stream=sys.stdout)
+                    return 1
             _emit_json(
                 {"ok": res.validation.valid, "result": {"plan": plan.to_dict(), "publish": res.to_dict()}},
                 compact=compact,
@@ -177,6 +186,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0 if res.validation.valid else 1
 
         if args.command == "publish":
+            receipt = os.environ.get("RESEARCH_PUBLISH_RECEIPT")
+            if receipt and Path(receipt).exists():
+                raise PublisherError("This batch item already has a publication receipt")
             packet = _load_packet(args.packet)
             candidates = (
                 json.loads(Path(args.candidates_json).expanduser().read_text(encoding="utf-8"))
@@ -193,11 +205,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                 candidates=candidates,
                 domain=args.domain,
                 base_branch=args.base_branch,
+                expected_diff_sha256=args.expected_diff_sha256,
                 push_and_pr=not args.local_only,
                 draft_pr=not args.ready,
                 repo_slug=args.repo_slug,
                 include_provenance=args.provenance,
             )
+            if receipt:
+                # One private path per article. Never replace a prior publication record.
+                data = res.to_dict()
+                data.pop("diff", None)
+                data["published"] = bool(res.pr_url and res.published)
+                data["local_only"] = args.local_only
+                data["doi"] = packet.doi
+                data["url"] = packet.url
+                if precomputed is not None and res.action == "skip":
+                    data["skip_reason"] = precomputed.skip_reason
+                with Path(receipt).open("x", encoding="utf-8") as output:
+                    json.dump(data, output)
             _emit_json({"ok": True, "result": res.to_dict()}, compact=compact, stream=sys.stdout)
             return 0
 
@@ -225,18 +250,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             initial_diff = Path(args.initial_diff).expanduser().read_text(encoding="utf-8")
             merged_diff = Path(args.merged_diff).expanduser().read_text(encoding="utf-8")
 
-            def _offline_case_eval(case: dict[str, Any], skill_md: str) -> bool:
-                pkt = SourcePacket.from_dict(case["packet"])
-                plan = normalize_draft_plan(DraftPlan.from_dict(case["plan"]), pkt)
-                return validate_draft_plan(plan, pkt).valid
-
+            student = _select_client("local", cfg)
             report = run_skill_distillation(
                 skill_path=cfg.skill_path,
                 teacher=_select_client(args.teacher, cfg),
                 initial_diff=initial_diff,
                 merged_diff=merged_diff,
                 cases=cases,
-                evaluator=_offline_case_eval,
+                evaluator=lambda case, skill: evaluate_student(case, skill, student),
                 promote=args.promote,
                 ledger_path=Path(args.ledger).expanduser() if args.ledger else None,
             )

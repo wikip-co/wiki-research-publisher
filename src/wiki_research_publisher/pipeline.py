@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +17,7 @@ from .render import apply_draft_plan, validate_rendered_markdown
 from .validate import normalize_draft_plan, validate_draft_plan
 
 
-def _discover_simple_candidates(repo_root: Path, domain: str = "", limit: int = 8) -> list[dict[str, Any]]:
+def _discover_simple_candidates(repo_root: Path, domain: str = "", limit: int = 8, title: str = "") -> list[dict[str, Any]]:
     scan_root = (repo_root / domain).resolve() if domain else repo_root.resolve()
     if not scan_root.is_dir():
         return []
@@ -29,8 +31,8 @@ def _discover_simple_candidates(repo_root: Path, domain: str = "", limit: int = 
                 "title": md.stem,
             }
         )
-        if len(candidates) >= limit * 4:
-            break
+    words = set(re.findall(r"\w+", title.casefold()))
+    candidates.sort(key=lambda item: -len(words.intersection(re.findall(r"\w+", item["title"].casefold()))))
     return candidates[:limit]
 
 
@@ -57,11 +59,11 @@ def run_draft(
         )
     else:
         client = llm_client or OpenAICompatibleClient(cfg)
-        cand_list = candidates if candidates is not None else _discover_simple_candidates(root, domain=domain)
+        cand_list = candidates if candidates is not None else _discover_simple_candidates(root, domain=domain, title=packet.title)
         existing_excerpt = ""
         if cand_list:
             first_path = root / cand_list[0]["path"]
-            if first_path.is_file():
+            if root in first_path.resolve().parents and first_path.is_file():
                 existing_excerpt = first_path.read_text(encoding="utf-8", errors="replace")
 
         sys_prompt, usr_prompt = compose_draft_prompts(
@@ -72,7 +74,10 @@ def run_draft(
             skill_path=cfg.skill_path,
             domain=domain,
         )
-        raw_plan = DraftPlan.from_dict(client.complete_json(sys_prompt, usr_prompt))
+        response = client.complete_json(sys_prompt, usr_prompt)
+        if packet.archive_sha256 and response.get("_salvaged_truncated_json"):
+            raise PlanValidationError("Incomplete model response requires review")
+        raw_plan = DraftPlan.from_dict(response)
 
     plan = normalize_draft_plan(raw_plan, packet)
     val = validate_draft_plan(plan, packet)
@@ -91,6 +96,10 @@ def run_draft(
     target_file = (root / plan.target_path).resolve()
     if root not in target_file.parents:
         raise PlanValidationError(f"Target path escapes repository root: {plan.target_path}")
+    if domain and (root / domain).resolve() not in target_file.parents:
+        raise PlanValidationError("Target outside requested domain")
+    if target_file.is_file() != (plan.action == "update_existing"):
+        raise PlanValidationError("Action does not match target existence")
     existing_md = target_file.read_text(encoding="utf-8") if target_file.is_file() else None
     baseline_render_errors = set(validate_rendered_markdown(existing_md)) if existing_md else set()
 
@@ -136,19 +145,12 @@ def run_publish(
     base_branch: str = "main",
     push_and_pr: bool = True,
     draft_pr: bool = True,
+    expected_diff_sha256: str = "",
     repo_slug: str | None = None,
     include_provenance: bool = False,
 ) -> PublishResult:
     """Draft, validate, check open PR duplicates, commit in isolated worktree, and open draft PR."""
     root = repo_root.expanduser().resolve()
-
-    if push_and_pr:
-        dup = find_open_pr_duplicate(root, [packet.doi, packet.url], repo_slug=repo_slug)
-        if dup is not None:
-            raise GitPRError(
-                f"Duplicate open PR #{dup['number']} already cites {dup['matched']}: {dup['url']}",
-                details={"duplicate_pr": dup},
-            )
 
     plan, draft_res = run_draft(
         packet,
@@ -170,12 +172,25 @@ def run_publish(
     if not draft_res.rendered_markdown:
         raise RenderError("Draft succeeded without rendered Markdown output")
 
+    if expected_diff_sha256 and hashlib.sha256(draft_res.diff.encode()).hexdigest() != expected_diff_sha256:
+        raise PlanValidationError("Rendered diff changed after review")
+
+    if push_and_pr:
+        dup = find_open_pr_duplicate(root, [packet.doi, packet.url], repo_slug=repo_slug, target_path=plan.target_path)
+        if dup is not None:
+            raise GitPRError(
+                f"Duplicate open PR #{dup['number']} already covers {dup['matched']}: {dup['url']}",
+                details={"duplicate_pr": dup},
+            )
+
     pr_title = f"Add research on {plan.target_entity}: {packet.title[:72]}"
     pr_body = (
         f"Automated grounded research update for **{plan.target_entity}**.\n\n"
         f"- **Target:** `{plan.target_path}`\n"
         f"- **Source:** {packet.title}\n"
         f"- **DOI / URL:** {packet.doi or packet.url}\n"
+        f"- **Evidence:** {packet.coverage or 'unspecified'} ({packet.subject_scope or 'unspecified'})\n"
+        f"- **Archive SHA-256:** {packet.archive_sha256 or 'unavailable'}\n"
         f"- **Bullets added:** {draft_res.bullet_count} (footnote `[^{draft_res.footnote_num}]`)\n"
     )
     git_res = publish_markdown_to_draft_pr(
