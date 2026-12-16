@@ -30,7 +30,7 @@ _META_TEXT_RE = re.compile(
 
 _ANIMAL_CUE_RE = re.compile(
     r"\b(?:mice|mouse|murine|rats?|rodents?|wistar|sprague[\-\s]?dawley|c57bl/6|balb/c|"
-    r"zebrafish|rabbits?|hamsters?|porcine|pigs?|canine|animal\s+models?|in\s+vivo)\b",
+    r"zebrafish|rabbits?|hamsters?|porcine|pigs?|canine|animal\s+models?|(?:meta-analysis|review) of animal studies|in\s+vivo)\b",
     re.IGNORECASE,
 )
 
