@@ -37,3 +37,26 @@ def test_discussion_requires_explicit_prior_attribution():
     assert _explicit_counts("n = 12, assessed after 14 days.") == {"12"}
     assert _explicit_counts("12 healthy adult patients") == {"12"}
     assert not _explicit_counts("At 12 weeks, 40% of patients responded.")
+
+
+def test_population_comes_from_cited_statement_not_host_trial():
+    quote = "Previous research reported that ginger affected inflammation [5]."
+    packet = SourcePacket(title="Ginger in cell lines", url="https://example.org", coverage="full",
+                          subject_scope="cell", archive_sha256="f"*64, body_markdown="## Discussion "+quote)
+    bullet = ClaimBullet(text="Previous research reported that ginger affected inflammation.", source_quote=quote,
+                         subsection="Inflammation", claim_kind="background_fact", evidence_scope="review_summary")
+    plan = DraftPlan(action="update_existing", target_path="ginger.md", target_entity="Ginger",
+                     study_type="Review", bullets=[bullet])
+    assert validate_draft_plan(plan,packet).valid
+    for cue in (" in vitro"," in mice"," in humans"," in cell lines"," in patients"):
+        altered = replace(bullet,text=bullet.text[:-1]+cue+".")
+        assert not validate_draft_plan(replace(plan,bullets=[altered]),packet).valid
+        scoped = quote.replace(" [5]",cue+" [5]")
+        changed = replace(packet,body_markdown="## Introduction "+scoped)
+        assert not validate_draft_plan(replace(plan,bullets=[replace(bullet,source_quote=scoped)]),changed).valid
+
+
+def test_species_cannot_switch_between_background_sources():
+    from wiki_research_publisher.validate import _background_scope_changed
+    assert _background_scope_changed("in mice", "in rats")
+    assert not _background_scope_changed("in mice", "in a mouse model")

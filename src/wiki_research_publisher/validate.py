@@ -39,6 +39,31 @@ _HUMAN_CUE_RE = re.compile(
     re.IGNORECASE,
 )
 
+_CELL_CUE_RE = re.compile(r"\b(?:in vitro|cells?|cellular|cell[- ]lines?|cultures?)\b", re.I)
+_EXPERIMENTAL_CELL_RE = re.compile(
+    r"\b(?:in vitro|cultured cells?|cell[- ]lines?|cell cultures?|isolated cells?|cell[- ]based assays?)\b", re.I
+)
+_CLINICAL_CUE_RE = re.compile(r"\b(?:in humans?|human (?:studies|trials)|men|women|children|people)\b", re.I)
+
+
+def _background_scope_changed(quote: str, text: str) -> bool:
+    """Only the quoted prior work establishes the scope of a secondary statement."""
+    def human(value: str) -> bool:
+        return bool(_HUMAN_CUE_RE.search(value) or _CLINICAL_CUE_RE.search(value))
+
+    if human(text) != human(quote):
+        return True
+    if bool(_ANIMAL_CUE_RE.search(quote)) != bool(_ANIMAL_CUE_RE.search(text)):
+        return True
+    for species in (r"mice|mouse|murine", r"rats?|wistar",r"rabbits?",r"zebrafish",r"pigs?|porcine"):
+        pattern = rf"\b(?:{species})\b"
+        if bool(re.search(pattern, quote, re.I)) != bool(re.search(pattern, text, re.I)):
+            return True
+    if bool(_EXPERIMENTAL_CELL_RE.search(quote)) != bool(_EXPERIMENTAL_CELL_RE.search(text)):
+        return True
+    return bool(_CELL_CUE_RE.search(quote) and not _CELL_CUE_RE.search(text))
+
+
 _INLINE_CITE_RE = re.compile(
     r"\s*(?:\[\d+(?:\s*[-–,]\s*\d+)*\]|\(\s*[A-Z][A-Za-z\-]+(?:\s+et\s+al\.?)?,?\s*\d{4}[a-z]?(?:\s*;\s*[^)]+)?\))"
 )
@@ -564,12 +589,15 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
             if b.claim_kind not in {"source_finding", "background_fact"} or b.evidence_scope == "unknown":
                 errors.append(f"bullet[{idx}]:unspecified_evidence")
             nano = rf"\bnano[- ]?{re.escape(plan.target_entity)}\b"
-            if re.search(nano, packet.title, re.I) and not re.search(nano, b.text, re.I):
+            formulation_context = b.source_quote if b.claim_kind == "background_fact" else packet.title
+            if re.search(nano, formulation_context, re.I) and not re.search(nano, b.text, re.I):
                 errors.append(f"bullet[{idx}]:missing_formulation")
-            if strictly_preclinical and (b.evidence_scope == "human" or _HUMAN_CUE_RE.search(b.text)):
+            if b.claim_kind == "background_fact":
+                if _background_scope_changed(b.source_quote, b.text):
+                    errors.append(f"bullet[{idx}]:background_scope_review")
+            elif strictly_preclinical and (b.evidence_scope == "human" or _HUMAN_CUE_RE.search(b.text)):
                 errors.append(f"bullet[{idx}]:human_claim_from_animal_evidence")
-            if packet.subject_scope == "cell" and not re.search(
-                    r"\b(?:in vitro|cells?|cellular|cell[- ]lines?|cultures?)\b", b.text, re.I):
+            if packet.subject_scope == "cell" and b.claim_kind != "background_fact" and not _CELL_CUE_RE.search(b.text):
                 errors.append(f"bullet[{idx}]:missing_cell_scope")
             if issue := _statistic_issue(b.text, b.source_quote):
                 errors.append(f"bullet[{idx}]:{issue}")
