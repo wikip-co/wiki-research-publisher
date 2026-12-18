@@ -216,6 +216,30 @@ def normalize_draft_plan(plan: DraftPlan, packet: SourcePacket) -> DraftPlan:
     return plan
 
 
+def _background_context(body: str, quote: str) -> bool:
+    """Reject references, author claims and unattributed discussion results."""
+    body = re.split(r"(?:#{1,6}\s+|[.!?]\s+)(?:References|Bibliography)\b",body,maxsplit=1,flags=re.I)[0]
+    if re.search(r"\b(?:we|our|ours|this study|current study|present study)\b",quote,re.I):
+        return False
+    for name, source in ((r"(?:Introduction|Background)",body[:16000]),("Discussion",body)):
+        heading = re.search(rf"(?:^|#{{1,6}}\s+|[.!?]\s+)(?:\d+\.?\s+)?{name}\b",source,re.I)
+        if not heading:
+            continue
+        section = re.split(r"#{1,6}\s+|[.!?]\s+(?:Methods|Materials and methods|Results|Discussion|References|Bibliography)\b",
+                           body[heading.end():heading.end()+14000],maxsplit=1,flags=re.I)[0]
+        if quote in section and (name != "Discussion" or re.search(
+            r"\b(?:prior|previous|earlier|other)\s+(?:research|work|studies|trials|experiments|reports)\b",quote,re.I)):
+            return True
+    return False
+
+
+def _explicit_counts(text: str) -> set[str]:
+    return {a or b for a,b in re.findall(
+        r"\bn\s*=\s*(\d+)(?![\w%]|[.,]\d|\s*(?:days?|weeks?|mg)\b)|"
+        r"(?<![\w.,])(\d+)\s+(?:(?:randomized|healthy|older|male|female|adult)\s+){0,2}"
+        r"(?:patients|participants|adults|mice|rats|volunteers|children|men|women|subjects)\b",text,re.I)}
+
+
 def _sample_sizes(text: str) -> set[str]:
     """Explicit sample counts only. Leave effect sizes, dates and doses alone."""
     return {
@@ -474,18 +498,13 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
         if b.claim_kind == "background_fact":
             # Cite the verified secondary source. A marker alone cannot establish
             # that the underlying research has been checked independently.
-            marker = re.search(r"\[\s*\d{1,3}(?:\s*[,–-]\s*\d{1,3})*\s*\]|\([^()]{0,75}\b(?:19|20)\d{2}[a-z]?\)",
+            marker = re.search(r"\[\s*\d{1,3}(?:\s*[,–-]\s*\d{1,3})*\s*\]|\([A-Z][^()]{1,75}\b(?:19|20)\d{2}[a-z]?\)",
                                b.source_quote)
             page = rf"(?<!\w){re.escape(plan.target_entity)}(?!\w)"
-            section = re.search(r"(?:^|#{1,6}\s+|[.!?]\s+)(?:1\.?\s+)?(?:Introduction|Background)\b",
-                                packet.body_markdown[:16000], re.I)
-            intro = ""
-            if section:
-                intro = re.split(r"#{1,6}\s+|[.!?]\s+(?:Methods|Materials and methods|Results|Discussion|References|Bibliography)\b",
-                                 packet.body_markdown[section.end():section.end()+14000], maxsplit=1, flags=re.I)[0]
+            verified = _background_context(packet.body_markdown, b.source_quote)
             if (not packet.archive_sha256 or packet.coverage != "full" or not marker
                     or len(plan.bullets) != 1 or b.evidence_scope != "review_summary"
-                    or b.source_quote not in intro or not re.search(page, b.source_quote, re.I)
+                    or not verified or not re.search(page, b.source_quote, re.I)
                     or not re.search(page, b.text, re.I) or re.search(r"[\d\[\]<>]", b.text)):
                 errors.append(f"bullet[{idx}]:unverified_background")
         if len(b.text) < 15:
@@ -527,6 +546,8 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
                 for label in identifiers:
                     cleaned = re.sub(rf"\b{re.escape(label)}\b(?![.]\d)", "condition", cleaned, flags=re.I)
                 return set(re.findall(r"(?<!\w)-?\d+(?:\.\d+)?", cleaned))
+            if not _explicit_counts(b.text) <= _explicit_counts(b.source_quote):
+                errors.append(f"bullet[{idx}]:unverified_sample_count")
             stated = numbers(_qualify_duration(b.text, b.certainty_quote))
             quoted_numbers = numbers(b.source_quote)
             # Magnitude in prose can repeat a signed estimate. Still require the
