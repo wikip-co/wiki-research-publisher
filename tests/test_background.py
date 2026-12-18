@@ -24,3 +24,16 @@ def test_background_requires_verified_introduction_and_keeps_secondary_attributi
     for change in (dict(text="Earlier work reported that mint reduced pain."), dict(evidence_scope="human"),
                    dict(source_quote=quote[:-5]), dict(text="Ginger reduced pain in 33 mice.")):
         assert not validate_draft_plan(replace(plan, bullets=[replace(bullet, **change)]), packet).valid
+
+
+def test_discussion_requires_explicit_prior_attribution():
+    from wiki_research_publisher.validate import _background_context, _explicit_counts
+
+    q = "Previous studies reported that ginger reduced pain in mice [4]."
+    assert _background_context("## Discussion " + q, q)
+    for bad in ("We confirmed earlier studies in mice [4].", "Ginger reduced pain in mice [4]."):
+        assert not _background_context("## Discussion " + bad, bad)
+    assert not _background_context("## Discussion ## References " + q, q)
+    assert _explicit_counts("n = 12, assessed after 14 days.") == {"12"}
+    assert _explicit_counts("12 healthy adult patients") == {"12"}
+    assert not _explicit_counts("At 12 weeks, 40% of patients responded.")
