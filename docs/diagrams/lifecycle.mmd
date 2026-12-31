@@ -1,0 +1,9 @@
+stateDiagram-v2
+    [*] --> Planned
+    Planned --> Invalid : Validation failed
+    Planned --> Rendered : Plan accepted
+    Rendered --> Draft : Render validated
+    Rendered --> Invalid : Bad Markdown
+    Draft --> Blocked : Duplicate detected
+    Draft --> Proposed : Publish requested
+    Proposed --> Revised : Review edits

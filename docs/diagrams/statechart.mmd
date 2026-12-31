@@ -1,0 +1,30 @@
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: In progress
+    lg1: Other path
+    lg2: Complete
+  }
+  class lg0 blue
+  class lg1 orange
+  class lg2 teal
+  s0: Inspect plan
+  s1: Reject plan
+  s2: Validate plan
+  s3: Render Markdown
+  s4: Check publish request
+  s5: Block duplicate
+  s6: Create draft PR
+  [*] --> s0
+  s0 --> s1: otherwise
+  s0 --> s2: validPlan
+  s2 --> s3: proceed
+  s3 --> s4: check result
+  s4 --> s5: Open PR exists or fail
+  s4 --> s6: pass
+  class s0 blue
+  class s1 orange
+  class s2 blue
+  class s3 blue
+  class s4 blue
+  class s5 orange
+  class s6 teal
