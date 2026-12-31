@@ -11,3 +11,6 @@ build/
 !.env.example
 out/
 runtime/
+
+/lat.md/.cache/
+/.lat-build/
