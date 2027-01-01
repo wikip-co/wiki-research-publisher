@@ -71,12 +71,18 @@ def test_run_draft_and_local_publish_in_isolated_worktree(tmp_path: Path) -> Non
         domain="Natural Healing",
         push_and_pr=False,
     )
-    assert pub.published is True
+    assert pub.published is False
+    assert pub.local_commit is True
+    assert pub.pr_url == ""
     assert pub.branch.startswith("research/ginger-")
     assert len(pub.commit_sha) == 40
-    # Main working tree remains completely clean and untouched
+    # Main working tree remains completely clean and no orphan branch left behind
     status = subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True, text=True, check=True)
     assert status.stdout.strip() == ""
+    branches = subprocess.run(
+        ["git", "branch", "--list", "research/*"], cwd=repo, capture_output=True, text=True, check=True
+    )
+    assert branches.stdout.strip() == ""
 
 
 def test_precomputed_plan_skips_llm_call_for_draft_and_publish(tmp_path: Path) -> None:

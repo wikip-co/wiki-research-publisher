@@ -141,6 +141,7 @@ class PublishResult:
     commit_sha: str = ""
     pr_url: str = ""
     published: bool = False
+    local_commit: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -155,6 +156,7 @@ class PublishResult:
             "commit_sha": self.commit_sha,
             "pr_url": self.pr_url,
             "published": self.published,
+            "local_commit": self.local_commit,
         }
 
 

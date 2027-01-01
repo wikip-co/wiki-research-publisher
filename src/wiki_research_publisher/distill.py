@@ -81,7 +81,13 @@ def evaluate_regression_gate(
     return True, "improved_without_regressions", base_rate, cand_rate
 
 
-def evaluate_student(case: dict[str, Any], skill_md: str, student: JSONLLMClient) -> bool:
+def evaluate_student(
+    case: dict[str, Any],
+    skill_md: str,
+    student: JSONLLMClient,
+    *,
+    policy_path: Path | None = None,
+) -> bool:
     """Actually redraft with each skill. A valid skip cannot pass a positive case."""
     from .models import DraftPlan, SourcePacket
     from .prompts import compose_draft_prompts
@@ -89,9 +95,14 @@ def evaluate_student(case: dict[str, Any], skill_md: str, student: JSONLLMClient
 
     packet = SourcePacket.from_dict(case["packet"])
     expected = case.get("expected") or case["plan"]
-    system, user = compose_draft_prompts(packet, candidates=case.get("candidates", []),
-                                         domain=case.get("domain", ""))
-    raw = student.complete_json(system + "\nEditorial rules\n" + skill_md, user)
+    system, user = compose_draft_prompts(
+        packet,
+        candidates=case.get("candidates", []),
+        policy_path=policy_path,
+        skill_text=skill_md,
+        domain=case.get("domain", ""),
+    )
+    raw = student.complete_json(system, user)
     if raw.get("action") != expected["action"]:
         return False
     plan = normalize_draft_plan(DraftPlan.from_dict(raw), packet)

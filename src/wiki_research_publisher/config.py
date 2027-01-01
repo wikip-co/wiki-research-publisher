@@ -48,6 +48,7 @@ class PublisherConfig:
     agy_bin: str = "agy"
     freehand_bin: str = "freehand-local"
     freehand_effort: str = ""
+    trusted_reviewers: tuple[str, ...] = ()
 
     @classmethod
     def from_env(
@@ -74,6 +75,10 @@ class PublisherConfig:
         lock_raw = merged.get("PUBLISHER_MODEL_LOCK", "").strip()
         policy_raw = merged.get("PUBLISHER_POLICY_PATH", "").strip()
         skill_raw = merged.get("PUBLISHER_SKILL_PATH", "").strip()
+        reviewers_raw = merged.get("PUBLISHER_TRUSTED_REVIEWERS", "").strip()
+        trusted_reviewers = tuple(
+            r.strip() for r in reviewers_raw.split(",") if r.strip()
+        )
 
         return cls(
             llm_base_url=(merged.get("LOCAL_LLM_BASE_URL", "").strip() or "http://127.0.0.1:8080/v1").rstrip("/"),
@@ -90,4 +95,5 @@ class PublisherConfig:
             agy_bin=merged.get("AGY_BIN", "").strip() or "agy",
             freehand_bin=merged.get("FREEHAND_BIN", "").strip() or "freehand-local",
             freehand_effort=merged.get("FREEHAND_EFFORT", "").strip(),
+            trusted_reviewers=trusted_reviewers,
         )

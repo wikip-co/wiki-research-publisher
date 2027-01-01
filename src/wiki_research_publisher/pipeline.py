@@ -206,6 +206,7 @@ def run_publish(
         draft=draft_pr,
         repo_slug=repo_slug,
     )
+    is_published = bool(push_and_pr and git_res["pr_url"])
     return PublishResult(
         action=draft_res.action,
         target_path=draft_res.target_path,
@@ -218,5 +219,6 @@ def run_publish(
         branch=git_res["branch"],
         commit_sha=git_res["commit_sha"],
         pr_url=git_res["pr_url"],
-        published=True,
+        published=is_published,
+        local_commit=bool(git_res["commit_sha"]),
     )

@@ -97,6 +97,8 @@ def publish_markdown_to_draft_pr(
         if add_proc.returncode != 0:
             raise GitPRError(f"git worktree add failed: {(add_proc.stderr or add_proc.stdout)[:400]}")
 
+        pushed = False
+        succeeded = False
         try:
             dest = (wt_path / target_rel_path).resolve()
             if wt_path.resolve() not in dest.parents:
@@ -120,6 +122,7 @@ def publish_markdown_to_draft_pr(
                 push = _run(["git", "push", "-u", "origin", branch], cwd=wt_path)
                 if push.returncode != 0:
                     raise GitPRError(f"git push failed: {(push.stderr or push.stdout)[:400]}")
+                pushed = True
 
                 gh = shutil.which("gh")
                 if not gh:
@@ -146,6 +149,11 @@ def publish_markdown_to_draft_pr(
                     raise GitPRError(f"gh pr create failed: {(pr_proc.stderr or pr_proc.stdout)[:400]}")
                 pr_url = pr_proc.stdout.strip().splitlines()[-1].strip()
 
+            succeeded = True
             return {"branch": branch, "commit_sha": commit_sha, "pr_url": pr_url}
         finally:
             _run(["git", "worktree", "remove", "--force", str(wt_path)], cwd=root)
+            if pushed and not succeeded:
+                _run(["git", "push", "origin", "--delete", branch], cwd=root)
+            if not succeeded or not push_and_pr:
+                _run(["git", "branch", "-D", branch], cwd=root)

@@ -8,10 +8,10 @@
   "lat.md/diagrams.md": "1e0ce4af67b9b505770ecbea31a1142ee2b884cd988aefc9ca9a776d94feee6b",
   "lat.md/lat.md": "144bada6f2c84e4605c223e884f839d0269c371443b2f3d58696745c5da20420",
   "lat.md/operation.md": "6019ad427f8af1fddfa5c6a08189ef526aa7e11ab88e07080e6fb347047172a2",
-  "src/wiki_research_publisher/git_pr.py": "3c45e295d37ece3d17cd9c2fb3be023c762fbf1a4a322a70b6f0605261f69e82",
-  "src/wiki_research_publisher/pipeline.py": "44e1a091518fc9ba751c90dcc398b6b9e660528508e1e01dbeaebaa50d8a05b8",
-  "src/wiki_research_publisher/render.py": "aaeb017de319ea4e50e1ff3183a115ef163cdd0e5997f4b58532f3bd2044cf9c",
-  "src/wiki_research_publisher/revise.py": "33445fff4c65db4c2b382fa9596610cbdec4ec8796d7dfde987927fd4aa19e4a",
-  "src/wiki_research_publisher/validate.py": "bb131ffa7b0d5de59a60100323b773db190f79e65f40f9d83142b9080eb08d76",
-  "tests/test_pipeline.py": "9c66c517561ec154535de5c04fe71b3a710108e36f817760728744d16717f183"
+  "src/wiki_research_publisher/git_pr.py": "27e5ae39f5b43d0cb3ee7c2b6f4760365f362e6093aa1a0bcb679632fba1633f",
+  "src/wiki_research_publisher/pipeline.py": "f487edcb1155061465ef5ccc08b81c6095ae13b4860b7711c158ea6fa42c5d6f",
+  "src/wiki_research_publisher/render.py": "d17958be069087c616e7eec0ad413c2de6b0721d9ef436247070dd4ef1696d0a",
+  "src/wiki_research_publisher/revise.py": "adaff71ca1e9fe6c88c8cb338fb77e42385327a3b87c81961af6da6fdf182961",
+  "src/wiki_research_publisher/validate.py": "5d17cb4331694f43b20844d46d9e580bc78f56b69497860ae8c6b5f2b4a0c3a1",
+  "tests/test_pipeline.py": "82fac4851a9ace47b7b156c7eaee0855ccbed4091beae470a670cacf941b577c"
 }

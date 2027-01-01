@@ -115,6 +115,12 @@ def build_parser() -> argparse.ArgumentParser:
     rev_p.add_argument("--backend", default="codex", choices=("codex", "claude", "grok", "agy", "freehand"))
     rev_p.add_argument("--publish", action="store_true", help="Commit and push revision back to the PR branch.")
     rev_p.add_argument("--trace-dir", help="Optional directory to write RevisionTrace JSON.")
+    rev_p.add_argument(
+        "--trusted-reviewers",
+        help="Comma-separated GitHub logins allowed to steer revisions (defaults to PUBLISHER_TRUSTED_REVIEWERS or repo owner).",
+    )
+    rev_p.add_argument("--packet", help="Optional source packet JSON for re-validating evidence grounding.")
+    rev_p.add_argument("--plan", help="Optional DraftPlan JSON for re-validating against --packet.")
 
     # distill-pr
     dis_p = sub.add_parser("distill-pr", parents=[common], help="Propose and regression-gate a distilled editorial rule from a human-revised PR.")
@@ -227,6 +233,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
 
         if args.command == "revise-pr":
+            trusted = (
+                [r.strip() for r in args.trusted_reviewers.split(",") if r.strip()]
+                if args.trusted_reviewers
+                else None
+            )
+            packet = _load_packet(args.packet) if args.packet else None
+            plan = _load_plan(args.plan) if args.plan else None
             trace = revise_pull_request(
                 Path(args.repo),
                 repo_slug=args.repo_slug,
@@ -235,6 +248,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 config=cfg,
                 publish=args.publish,
                 trace_dir=Path(args.trace_dir).expanduser() if args.trace_dir else None,
+                trusted_reviewers=trusted,
+                packet=packet,
+                plan=plan,
             )
             _emit_json(
                 {"ok": not trace.validation_errors, "result": trace.to_dict()},
@@ -257,7 +273,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 initial_diff=initial_diff,
                 merged_diff=merged_diff,
                 cases=cases,
-                evaluator=lambda case, skill: evaluate_student(case, skill, student),
+                evaluator=lambda case, skill: evaluate_student(
+                    case, skill, student, policy_path=cfg.policy_path
+                ),
                 promote=args.promote,
                 ledger_path=Path(args.ledger).expanduser() if args.ledger else None,
             )

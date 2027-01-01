@@ -44,6 +44,16 @@ _EXPERIMENTAL_CELL_RE = re.compile(
     r"\b(?:in vitro|cultured cells?|cell[- ]lines?|cell cultures?|isolated cells?|cell[- ]based assays?)\b", re.I
 )
 _CLINICAL_CUE_RE = re.compile(r"\b(?:in humans?|human (?:studies|trials)|men|women|children|people)\b", re.I)
+_EDITORIAL_PAGE_RE = re.compile(
+    r"\b(?:(?:this|the|that|our|wiki|article|encyclopedia|entry|target)\s+page|"
+    r"page\s+(?:entity|topic|subject|title|article|entry|\d+))\b",
+    re.IGNORECASE,
+)
+_HEADING_H2_RE = re.compile(r"^## (?!#)\S")
+
+
+def _normalize_subsection(raw: str) -> str:
+    return re.sub(r"^#+\s*", "", (raw or "").strip()).strip()
 
 
 def _background_scope_changed(quote: str, text: str) -> bool:
@@ -117,17 +127,41 @@ def extract_entity_aliases(target_entity: str, source_text: str) -> set[str]:
     return aliases
 
 
-def source_is_strictly_preclinical(packet: SourcePacket) -> bool:
-    """Distinguish animal-only studies from human clinical trials or mixed-evidence reviews."""
+def _preclinical_kind(packet: SourcePacket) -> str:
+    """Return 'animal', 'in_vitro', 'preclinical', or '' for human/mixed/unspecified sources."""
     st = (packet.study_type or "").lower()
-    if packet.subject_scope in {"animal", "animal_only"}:
-        return True
-    if "review" in st or "meta-analysis" in st or "human" in st or "randomized" in st:
-        return False
+    scope = (packet.subject_scope or "").strip().lower()
+    if scope in {"animal", "animal_only"}:
+        return "animal"
+    if scope in {"cell", "in_vitro"}:
+        return "in_vitro"
+    if scope == "preclinical":
+        return "preclinical"
+    if scope in {"human", "clinical", "mixed"}:
+        return ""
+    if "human" in st:
+        return ""
+    if "randomized" in st and not re.search(r"\b(?:animal|mice|mouse|rats?|preclinical)\b", st):
+        return ""
+
     head = f"{packet.title}\n{packet.abstract}"
+    has_human = bool(_HUMAN_CUE_RE.search(head) or _CLINICAL_CUE_RE.search(head))
+    if has_human:
+        return ""
     has_animal = bool(_ANIMAL_CUE_RE.search(head))
-    has_human = bool(_HUMAN_CUE_RE.search(head))
-    return has_animal and not has_human
+    has_invitro = bool(_EXPERIMENTAL_CELL_RE.search(head))
+    if has_animal and has_invitro:
+        return "preclinical"
+    if has_animal:
+        return "animal"
+    if has_invitro:
+        return "in_vitro"
+    return ""
+
+
+def source_is_strictly_preclinical(packet: SourcePacket) -> bool:
+    """Distinguish animal-only or in-vitro-only studies/reviews from human clinical trials or mixed-evidence reviews."""
+    return bool(_preclinical_kind(packet))
 
 
 def _detect_animal_model_phrase(packet: SourcePacket) -> str:
@@ -167,8 +201,9 @@ def normalize_draft_plan(plan: DraftPlan, packet: SourcePacket) -> DraftPlan:
     if plan.action == "skip":
         return plan
 
-    strictly_preclinical = source_is_strictly_preclinical(packet)
-    model_phrase = _detect_animal_model_phrase(packet) if strictly_preclinical else ""
+    preclinical_kind = _preclinical_kind(packet)
+    strictly_preclinical = bool(preclinical_kind)
+    model_phrase = _detect_animal_model_phrase(packet) if preclinical_kind in {"animal", "preclinical"} else ""
     source_corpus = f"{packet.title}\n{packet.abstract}\n{packet.body_markdown}"
     aliases = extract_entity_aliases(plan.target_entity, source_corpus)
 
@@ -188,7 +223,7 @@ def normalize_draft_plan(plan: DraftPlan, packet: SourcePacket) -> DraftPlan:
             text=cleaned_text,
             source_quote=_norm_ws(raw_bullet.source_quote),
             heading=raw_bullet.heading.strip() or "## Healing Properties",
-            subsection=raw_bullet.subsection.strip(),
+            subsection=_normalize_subsection(raw_bullet.subsection),
             claim_kind=raw_bullet.claim_kind,
             evidence_scope=raw_bullet.evidence_scope,
             certainty_quote=_norm_ws(raw_bullet.certainty_quote),
@@ -202,14 +237,24 @@ def normalize_draft_plan(plan: DraftPlan, packet: SourcePacket) -> DraftPlan:
                 plan.normalization_notes.append(f"dropped_meta_text:{single.text[:60]}")
                 continue
 
-            # Enforce explicit species scope on strictly preclinical source findings
+            # Enforce explicit species/preclinical scope on strictly preclinical source findings
             if not packet.archive_sha256 and strictly_preclinical and single.claim_kind == "source_finding":
-                if single.evidence_scope in {"unknown", "human"}:
-                    single.evidence_scope = "animal"
-                if not _ANIMAL_CUE_RE.search(single.text):
-                    lowered_first = single.text[0].lower() + single.text[1:] if single.text else ""
-                    single.text = f"In {model_phrase}, {lowered_first}"
-                    plan.normalization_notes.append("prefixed_animal_scope")
+                if preclinical_kind == "in_vitro":
+                    if single.evidence_scope in {"unknown", "human"}:
+                        single.evidence_scope = "in_vitro"
+                    if not _CELL_CUE_RE.search(single.text):
+                        lowered_first = single.text[0].lower() + single.text[1:] if single.text else ""
+                        single.text = f"In vitro, {lowered_first}"
+                        plan.normalization_notes.append("prefixed_cell_scope")
+                else:
+                    if single.evidence_scope in {"unknown", "human"}:
+                        single.evidence_scope = "animal"
+                    if not _ANIMAL_CUE_RE.search(single.text) and not (
+                        preclinical_kind == "preclinical" and _CELL_CUE_RE.search(single.text)
+                    ):
+                        lowered_first = single.text[0].lower() + single.text[1:] if single.text else ""
+                        single.text = f"In {model_phrase}, {lowered_first}"
+                        plan.normalization_notes.append("prefixed_animal_scope")
 
             dedup_key = single.text.lower()
             if dedup_key in seen_texts:
@@ -243,17 +288,30 @@ def normalize_draft_plan(plan: DraftPlan, packet: SourcePacket) -> DraftPlan:
 
 def _background_context(body: str, quote: str) -> bool:
     """Reject references, author claims and unattributed discussion results."""
-    body = re.split(r"(?:#{1,6}\s+|[.!?]\s+)(?:References|Bibliography)\b",body,maxsplit=1,flags=re.I)[0]
-    if re.search(r"\b(?:we|our|ours|this study|current study|present study)\b",quote,re.I):
+    body = re.split(r"(?:#{1,6}\s+|[.!?]\s+)(?:References|Bibliography)\b", body, maxsplit=1, flags=re.I)[0]
+    norm_quote = _norm_for_quote(quote)
+    if not norm_quote:
         return False
-    for name, source in ((r"(?:Introduction|Background)",body[:16000]),("Discussion",body)):
-        heading = re.search(rf"(?:^|#{{1,6}}\s+|[.!?]\s+)(?:\d+\.?\s+)?{name}\b",source,re.I)
+    if re.search(r"\b(?:we|our|ours|this study|current study|present study)\b", quote, re.I):
+        return False
+    for name, source in ((r"(?:Introduction|Background)", body[:16000]), ("Discussion", body)):
+        heading = re.search(rf"(?:^|#{{1,6}}\s+|[.!?]\s+)(?:\d+\.?\s+)?{name}\b", source, re.I | re.M)
         if not heading:
             continue
-        section = re.split(r"#{1,6}\s+|[.!?]\s+(?:Methods|Materials and methods|Results|Discussion|References|Bibliography)\b",
-                           body[heading.end():heading.end()+14000],maxsplit=1,flags=re.I)[0]
-        if quote in section and (name != "Discussion" or re.search(
-            r"\b(?:prior|previous|earlier|other)\s+(?:research|work|studies|trials|experiments|reports)\b",quote,re.I)):
+        section = re.split(
+            r"#{1,6}\s+|[.!?]\s+(?:Methods|Materials and methods|Results|Discussion|References|Bibliography)\b",
+            body[heading.end() : heading.end() + 14000],
+            maxsplit=1,
+            flags=re.I,
+        )[0]
+        if norm_quote in _norm_for_quote(section) and (
+            name != "Discussion"
+            or re.search(
+                r"\b(?:prior|previous|earlier|other)\s+(?:research|work|studies|trials|experiments|reports)\b",
+                quote,
+                re.I,
+            )
+        ):
             return True
     return False
 
@@ -509,7 +567,8 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
     source_corpus = f"{packet.title}\n{packet.abstract}\n{packet.body_markdown}"
     norm_source = _norm_for_quote(packet.body_markdown if packet.archive_sha256 else source_corpus)
     aliases = extract_entity_aliases(plan.target_entity, source_corpus)
-    strictly_preclinical = source_is_strictly_preclinical(packet)
+    preclinical_kind = _preclinical_kind(packet)
+    strictly_preclinical = bool(preclinical_kind)
 
     if packet.archive_sha256 and len(plan.bullets) > 1 and all(_CAVEAT.search(b.text) for b in plan.bullets):
         errors.append("bullet[0]:repeated_caveats_without_results")
@@ -601,7 +660,7 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
                 errors.append(f"bullet[{idx}]:missing_cell_scope")
             if issue := _statistic_issue(b.text, b.source_quote):
                 errors.append(f"bullet[{idx}]:{issue}")
-            if re.search(r"\bpage\b", b.text, re.I):
+            if _EDITORIAL_PAGE_RE.search(b.text):
                 errors.append(f"bullet[{idx}]:editorial_language")
             if issue := _measurement_issue(b.text, b.source_quote):
                 errors.append(f"bullet[{idx}]:{issue}")
@@ -618,11 +677,16 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
         if _META_TEXT_RE.search(b.text):
             errors.append(f"bullet[{idx}]:review_meta_text")
 
-        if b.heading.lower() == "## healing properties":
-            if not b.subsection:
+        cleaned_heading = b.heading.strip()
+        if not _HEADING_H2_RE.match(cleaned_heading):
+            errors.append(f"bullet[{idx}]:invalid_heading:{b.heading!r}")
+
+        cleaned_sub = _normalize_subsection(b.subsection)
+        if cleaned_heading.lower() == "## healing properties":
+            if not cleaned_sub:
                 errors.append(f"bullet[{idx}]:missing_property_subsection")
-            elif b.subsection.lower() in GENERIC_SUBSECTIONS:
-                errors.append(f"bullet[{idx}]:generic_subsection:{b.subsection}")
+            elif cleaned_sub.lower() in GENERIC_SUBSECTIONS:
+                errors.append(f"bullet[{idx}]:generic_subsection:{cleaned_sub}")
 
         if aliases and not any(
             re.search(rf"(?<!\w){re.escape(alias)}(?!\w)", f"{b.text} {b.source_quote}", re.IGNORECASE)
@@ -630,7 +694,17 @@ def validate_draft_plan(plan: DraftPlan, packet: SourcePacket) -> ValidationRepo
         ):
             errors.append(f"bullet[{idx}]:missing_entity_mention")
 
-        if strictly_preclinical and b.claim_kind == "source_finding" and not _ANIMAL_CUE_RE.search(b.text):
-            errors.append(f"bullet[{idx}]:missing_animal_species_scope")
+        if strictly_preclinical and b.claim_kind == "source_finding":
+            if preclinical_kind == "animal" and not _ANIMAL_CUE_RE.search(b.text):
+                errors.append(f"bullet[{idx}]:missing_animal_species_scope")
+            elif preclinical_kind == "in_vitro" and not _CELL_CUE_RE.search(b.text):
+                if packet.subject_scope != "cell" or not packet.archive_sha256:
+                    errors.append(f"bullet[{idx}]:missing_cell_scope")
+            elif (
+                preclinical_kind == "preclinical"
+                and not _ANIMAL_CUE_RE.search(b.text)
+                and not _CELL_CUE_RE.search(b.text)
+            ):
+                errors.append(f"bullet[{idx}]:missing_animal_species_scope")
 
     return ValidationReport(valid=not errors, errors=errors, warnings=warnings)

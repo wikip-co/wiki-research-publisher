@@ -67,7 +67,7 @@ def build_bounded_source_packet(
     if len(filtered_body) > max_body_chars:
         filtered_body = filtered_body[:max_body_chars].rstrip() + "\n[...truncated]"
 
-    return {
+    payload: dict[str, Any] = {
         "title": packet.title,
         "url": packet.url,
         "doi": packet.doi,
@@ -78,9 +78,13 @@ def build_bounded_source_packet(
         "subject_scope": packet.subject_scope,
         "coverage": packet.coverage,
         "authors": packet.authors[:12],
-        "abstract": packet.abstract,
         "body_excerpt": filtered_body,
     }
+    # When archive_sha256 is set, validate_draft_plan grounds quotes strictly against
+    # body_markdown; omit abstract so the model cannot quote an ungrounded abstract.
+    if not packet.archive_sha256:
+        payload["abstract"] = packet.abstract
+    return payload
 
 
 def _is_specific_study_type(study_type: str) -> bool:
@@ -101,6 +105,7 @@ def compose_draft_prompts(
     existing_article_excerpt: str = "",
     policy_path: Path | None = None,
     skill_path: Path | None = None,
+    skill_text: str | None = None,
     domain: str = "",
 ) -> tuple[str, str]:
     """Compose (system_prompt, user_prompt) for single-pass grounded JSON extraction."""
@@ -109,10 +114,14 @@ def compose_draft_prompts(
         if policy_path and policy_path.is_file()
         else "Write concise, neutral, one-idea encyclopedia bullets grounded in verbatim quotes."
     )
-    skill_text = (
-        skill_path.read_text(encoding="utf-8").strip()
-        if skill_path and skill_path.is_file()
-        else ""
+    resolved_skill_text = (
+        skill_text.strip()
+        if skill_text is not None
+        else (
+            skill_path.read_text(encoding="utf-8").strip()
+            if skill_path and skill_path.is_file()
+            else ""
+        )
     )
 
     study_type_rule = (
@@ -125,7 +134,7 @@ def compose_draft_prompts(
         "You are a rigorous scientific encyclopedia editor. "
         "Return ONLY a single valid JSON object matching the schema below.\n\n"
         f"## EDITORIAL POLICY\n{policy_text}\n\n"
-        + (f"## SKILL PLAYBOOK\n{skill_text}\n\n" if skill_text else "")
+        + (f"## SKILL PLAYBOOK\n{resolved_skill_text}\n\n" if resolved_skill_text else "")
         + "## JSON SCHEMA\n"
         "{\n"
         '  "action": "update_existing" | "create_new" | "skip",\n'
