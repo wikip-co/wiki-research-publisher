@@ -133,6 +133,7 @@ def run_draft(
     )
 
 
+# @lat: [[lat.md/operation#Validate a plan and inspect its patch]]
 def run_publish(
     packet: SourcePacket,
     *,

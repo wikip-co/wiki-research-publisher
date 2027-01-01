@@ -1,11 +1,17 @@
 {
-  "docs/diagrams/architecture.png": "560f280ab230fba102d0e1e0120f8e489b0c221f0617b30e90cf175c02682982",
-  "docs/diagrams/cli.png": "944a1ed879d8770f5ade5f0956017707e0aaee48ab21255bfab64128e1227116",
+  "docs/diagrams/architecture.png": "15b447b7a0858d304063f78c2d0473bd7540193ea92529692466e654173d36bf",
+  "docs/diagrams/cli.png": "8aff9f05505ac138bf2ce4c5cc829f5e5a460fdaa0b853d2648201708b325031",
   "docs/diagrams/flow.png": "65968bc4c6c7ba167670826bd55f71975826526fac4912774c53017014b20e73",
   "docs/diagrams/lifecycle.png": "1b8a35de9cc021c9cd88a21759b0d4845f1b53956b0be410fcc3a7cdc964626e",
-  "docs/diagrams/modules.png": "62cd8006ec70a8c60940cc3aa5f09643cd686d191beb0197f007a3474c1be1cf",
+  "docs/diagrams/modules.png": "9edb2145a000508ed1654fefb7e19c5eb153b1a7efc1146e5ddba4d5da744325",
   "docs/diagrams/statechart.png": "3fed4d7d03aefd3e2690dcef97ab46feecef3933cae59aa02152b4bcab953e4a",
   "lat.md/diagrams.md": "1e0ce4af67b9b505770ecbea31a1142ee2b884cd988aefc9ca9a776d94feee6b",
   "lat.md/lat.md": "144bada6f2c84e4605c223e884f839d0269c371443b2f3d58696745c5da20420",
-  "lat.md/operation.md": "6019ad427f8af1fddfa5c6a08189ef526aa7e11ab88e07080e6fb347047172a2"
+  "lat.md/operation.md": "6019ad427f8af1fddfa5c6a08189ef526aa7e11ab88e07080e6fb347047172a2",
+  "src/wiki_research_publisher/git_pr.py": "3c45e295d37ece3d17cd9c2fb3be023c762fbf1a4a322a70b6f0605261f69e82",
+  "src/wiki_research_publisher/pipeline.py": "44e1a091518fc9ba751c90dcc398b6b9e660528508e1e01dbeaebaa50d8a05b8",
+  "src/wiki_research_publisher/render.py": "aaeb017de319ea4e50e1ff3183a115ef163cdd0e5997f4b58532f3bd2044cf9c",
+  "src/wiki_research_publisher/revise.py": "33445fff4c65db4c2b382fa9596610cbdec4ec8796d7dfde987927fd4aa19e4a",
+  "src/wiki_research_publisher/validate.py": "bb131ffa7b0d5de59a60100323b773db190f79e65f40f9d83142b9080eb08d76",
+  "tests/test_pipeline.py": "9c66c517561ec154535de5c04fe71b3a710108e36f817760728744d16717f183"
 }
