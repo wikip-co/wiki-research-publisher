@@ -44,7 +44,9 @@ _CELL_CUE_RE = re.compile(r"\b(?:in vitro|cells?|cellular|cell[- ]lines?|culture
 _EXPERIMENTAL_CELL_RE = re.compile(
     r"\b(?:in vitro|cultured cells?|cell[- ]lines?|cell cultures?|isolated cells?|cell[- ]based assays?)\b", re.I
 )
-_CLINICAL_CUE_RE = re.compile(r"\b(?:in humans?|human (?:studies|trials)|men|women|children|people)\b", re.I)
+_CLINICAL_CUE_RE = re.compile(
+    r"\b(?:in humans?|human (?:studies|trials)|men|women|children|infants?|neonates?|newborns?|people)\b", re.I
+)
 _EDITORIAL_PAGE_RE = re.compile(
     r"\b(?:(?:this|the|that|our|wiki|article|encyclopedia|entry|target)\s+page|"
     r"page\s+(?:entity|topic|subject|title|article|entry|\d+))\b",
@@ -371,12 +373,28 @@ def _statistic_issue(text: str, quote: str) -> str:
         value = re.sub(r"\bHedge[’']?s[’']? g\b", "HedgesG", value, flags=re.I)
         # Do not interpret a PDF running header as the upper confidence bound.
         value = re.sub(r"(?<=to )Page \d+ of \d+ (?=[−–+\d-])", "", value)
-        for phrase, abbreviation in (("standardized mean difference", "SMD"), ("weighted mean difference", "WMD"),
-                                     ("mean difference", "MD"), ("risk ratio", "RR"), ("relative risk", "RR"),
-                                     ("odds ratio", "OR"), ("hazard ratio", "HR")):
+        for phrase, abbreviation in (
+            ("standardized mean difference", "SMD"),
+            ("standardised mean difference", "SMD"),
+            ("standard mean difference", "SMD"),
+            ("weighted mean difference", "WMD"),
+            ("mean difference", "MD"),
+            ("risk ratio", "RR"),
+            ("relative risk", "RR"),
+            ("odds ratio", "OR"),
+            ("hazard ratio", "HR"),
+        ):
             value = re.sub(rf"\b{phrase}\b", abbreviation, value, flags=re.I)
         # Collapse parenthetical repeat after phrase expansion: "SMD (SMD) of -0.55" -> "SMD of -0.55"
         value = re.sub(r"\b(SMD|WMD|MD|RR|OR|HR)\s*\(\s*\1\s*\)", r"\1", value, flags=re.I)
+        # Normalize "MD (95% CI) of -9.62 (-12.47, -6.76)" -> "MD -9.62 (95% CI -12.47 to -6.76)"
+        value = re.sub(
+            rf"\b(SMD|WMD|MD|RR|OR|HR|HedgesG)\s*\(\s*95\s*%\s*CI\s*\)\s*(?:of\b|was\b|[:=])?\s*"
+            rf"({_DECIMAL})\s*\(\s*({_DECIMAL})\s*(?:to|,|;|~|→|–|—|-)\s*({_DECIMAL})\s*\)",
+            r"\1 \2 (95% CI \3 to \4)",
+            value,
+            flags=re.I,
+        )
         for measure, effect, left, right in _EFFECT.findall(value):
             # Lowercase 'or' is normally a conjunction, e.g. "two or 3".
             if measure == "or":

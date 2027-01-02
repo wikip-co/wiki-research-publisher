@@ -102,3 +102,66 @@ def test_agent_cli_freehand_passes_stdin_effort_and_falls_back_binary() -> None:
     assert cmd == ["/usr/local/bin/freehand", "--effort", "medium", "-p", "-"]
     assert "sys prompt" in mock_run.call_args.kwargs["input"]
     assert "user prompt" in mock_run.call_args.kwargs["input"]
+
+
+def test_openai_client_retries_once_without_response_format_on_grammar_500() -> None:
+    from urllib.error import HTTPError
+
+    cfg = PublisherConfig()
+    client = OpenAICompatibleClient(cfg)
+    sent_payloads: list[dict] = []
+
+    class _FakeResp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        payload = json.loads(req.data.decode("utf-8"))
+        sent_payloads.append(payload)
+        if len(sent_payloads) == 1:
+            raise HTTPError(
+                req.full_url,
+                500,
+                "Internal Server Error",
+                hdrs=None,
+                fp=io.BytesIO(b'{"error":{"message":"Unexpected empty grammar stack after accepting piece"}}'),
+            )
+        return _FakeResp(
+            json.dumps({"choices": [{"message": {"content": '{"action": "skip", "skip_reason": "recovered"}'}}]}).encode(
+                "utf-8"
+            )
+        )
+
+    with patch("wiki_research_publisher.llm.urlopen", side_effect=fake_urlopen):
+        out = client.complete_json("sys", "user")
+
+    assert out == {"action": "skip", "skip_reason": "recovered"}
+    assert len(sent_payloads) == 2
+    assert "response_format" in sent_payloads[0]
+    assert "response_format" not in sent_payloads[1]
+
+
+def test_openai_client_does_not_retry_non_grammar_500() -> None:
+    from urllib.error import HTTPError
+
+    cfg = PublisherConfig()
+    client = OpenAICompatibleClient(cfg)
+    calls = 0
+
+    def fake_urlopen(req, timeout=None):
+        nonlocal calls
+        calls += 1
+        raise HTTPError(
+            req.full_url,
+            500,
+            "Internal Server Error",
+            hdrs=None,
+            fp=io.BytesIO(b'{"error":{"message":"out of memory"}}'),
+        )
+
+    with patch("wiki_research_publisher.llm.urlopen", side_effect=fake_urlopen), pytest.raises(LLMError):
+        client.complete_json("sys", "user")
+    assert calls == 1

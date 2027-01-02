@@ -246,10 +246,26 @@ def test_interval_separators_pdf_unit_spacing_aliases_and_animal_model_variants(
         "SMD -0.55, 95% CI -0.76 to -0.34",
         "standardized mean difference (SMD) of −0.55 (95% CI –0.76 to −0.34)",
     )
+    assert not _statistic_issue(
+        "SMD 0.11, 95% CI -0.19 to 0.42",
+        "standard mean difference (SMD) of 0.11 (95% CI − 0.19, 0.42)",
+    )
+    assert not _statistic_issue(
+        "MD -9.62, 95% CI -12.47 to -6.76",
+        "pooled MD (95%CI) of − 9.62 (−12.47, − 6.76)",
+    )
     assert not _measurement_issue(
         "WMD: -12.12 mg/dL",
         "WMD: − 12.12 mg/ dL",
     )
+
+    # Human neonate + preclinical review must not be misclassified as strictly preclinical
+    mixed_packet = SourcePacket(
+        title="Early-life vitamin D in neonates and animal gut models",
+        abstract="We review maternal vitamin D deficiency in neonates alongside murine gut studies.",
+        url="https://example.org",
+    )
+    assert not source_is_strictly_preclinical(mixed_packet)
 
     coq_aliases = extract_entity_aliases("Coenzyme-Q10", "Coenzyme Q10 (CoQ10) reduced migraine duration.")
     assert "coq10" in coq_aliases

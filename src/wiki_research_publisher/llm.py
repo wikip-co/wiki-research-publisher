@@ -11,6 +11,7 @@ import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from .config import PublisherConfig
@@ -156,6 +157,27 @@ class OpenAICompatibleClient:
                 req = Request(endpoint, data=body, headers=headers, method="POST")
                 with urlopen(req, timeout=self.config.llm_timeout_seconds) as resp:
                     raw = json.loads(resp.read(16 * 1024 * 1024).decode("utf-8", errors="replace"))
+            except HTTPError as exc:
+                err_body = ""
+                with contextlib.suppress(Exception):
+                    err_body = exc.read(4096).decode("utf-8", errors="replace")
+                # llama.cpp speculative decoding can crash its JSON grammar stack with HTTP 500;
+                # retry once without response_format and parse strictly via extract_json_object().
+                if (
+                    exc.code == 500
+                    and "response_format" in payload
+                    and ("grammar" in err_body.lower() or not err_body.strip())
+                ):
+                    retry_payload = {k: v for k, v in payload.items() if k != "response_format"}
+                    retry_body = json.dumps(retry_payload).encode("utf-8")
+                    try:
+                        req2 = Request(endpoint, data=retry_body, headers=headers, method="POST")
+                        with urlopen(req2, timeout=self.config.llm_timeout_seconds) as resp2:
+                            raw = json.loads(resp2.read(16 * 1024 * 1024).decode("utf-8", errors="replace"))
+                    except Exception as exc2:
+                        raise LLMError(f"LLM completion request failed ({endpoint}): {exc2}") from exc2
+                else:
+                    raise LLMError(f"LLM completion request failed ({endpoint}): {exc}") from exc
             except Exception as exc:
                 raise LLMError(f"LLM completion request failed ({endpoint}): {exc}") from exc
 
