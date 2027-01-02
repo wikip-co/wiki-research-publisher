@@ -242,6 +242,10 @@ def test_interval_separators_pdf_unit_spacing_aliases_and_animal_model_variants(
         "WMD: -12.12 mg/dL, 95% CI: -23.14 to -1.09",
         "WMD: − 12.12 mg/ dL; 95% CI: − 23.14 to − 1.09",
     )
+    assert not _statistic_issue(
+        "SMD -0.55, 95% CI -0.76 to -0.34",
+        "standardized mean difference (SMD) of −0.55 (95% CI –0.76 to −0.34)",
+    )
     assert not _measurement_issue(
         "WMD: -12.12 mg/dL",
         "WMD: − 12.12 mg/ dL",

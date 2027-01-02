@@ -31,7 +31,7 @@ _META_TEXT_RE = re.compile(
 _ANIMAL_CUE_RE = re.compile(
     r"\b(?:mice|mouse|murine|rats?|rodents?|wistar|sprague[\-\s]?dawley|c57bl/6|balb/c|"
     r"zebrafish|rabbits?|hamsters?|porcine|pigs?|canine|hens?|chickens?|broilers?|poultry|"
-    r"animal\s+(?:\w+\s+)?models?|(?:in|of)\s+(?:preclinical\s+)?animal\s+studies?|in\s+(?:\w+\s+)?animals|in\s+vivo)\b",
+    r"animal\s+(?:\w+\s+)?models?|(?:in|of)\s+(?:\d+\s+)?(?:preclinical\s+)?animal\s+studies?|in\s+(?:\w+\s+)?animals|in\s+vivo)\b",
     re.IGNORECASE,
 )
 
@@ -375,6 +375,8 @@ def _statistic_issue(text: str, quote: str) -> str:
                                      ("mean difference", "MD"), ("risk ratio", "RR"), ("relative risk", "RR"),
                                      ("odds ratio", "OR"), ("hazard ratio", "HR")):
             value = re.sub(rf"\b{phrase}\b", abbreviation, value, flags=re.I)
+        # Collapse parenthetical repeat after phrase expansion: "SMD (SMD) of -0.55" -> "SMD of -0.55"
+        value = re.sub(r"\b(SMD|WMD|MD|RR|OR|HR)\s*\(\s*\1\s*\)", r"\1", value, flags=re.I)
         for measure, effect, left, right in _EFFECT.findall(value):
             # Lowercase 'or' is normally a conjunction, e.g. "two or 3".
             if measure == "or":
