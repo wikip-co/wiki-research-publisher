@@ -12,7 +12,7 @@ Start with `validate-plan` or `draft` and inspect the packet, plan, destination,
 
 - **Exact footnote reuse:** [[src/wiki_research_publisher/render.py#match_existing_footnote]] matches existing footnotes by canonical DOI, PMID, or URL with zero substring collisions.
 - **Structural safety:** Tracks triple-backtick and tilde code fences, splits trailing footnotes cleanly, and normalizes subsection headings via [[src/wiki_research_publisher/render.py#normalize_subsection]] so `### ###` prefixes cannot occur.
-- **Shared helpers:** Exports canonical identifier, footnote-index, and rendered-Markdown checks for `research-dashboard` multi-paper composition.
+- **Shared helpers:** Exports canonical identifier, footnote-index, trailing-footnote splitting, canonical author deduplication (`"First Last"` ↔ `"Last, First"`), and rendered-Markdown checks for `research-dashboard` multi-paper composition.
 
 ## Publication boundary and local-only commits
 

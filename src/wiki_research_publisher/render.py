@@ -417,6 +417,33 @@ def next_footnote_number(body: str) -> int:
     return (max(nums) + 1) if nums else 1
 
 
+def _author_dedupe_key(name: str) -> str:
+    """Canonicalize 'Last, First' and 'First Last' variants to one lowercase key."""
+    cleaned = " ".join(name.split()).strip(" ;,")
+    if "," in cleaned:
+        parts = [p.strip() for p in cleaned.split(",", 1)]
+        if parts[0] and parts[1]:
+            cleaned = f"{parts[1]} {parts[0]}"
+    tokens = [t.strip(".") for t in cleaned.casefold().split() if t.strip(".")]
+    return " ".join(tokens)
+
+
+def dedupe_authors(authors: list[str]) -> list[str]:
+    """Deduplicate author strings across 'First Last' and 'Last, First' forms."""
+    seen: set[str] = set()
+    out: list[str] = []
+    for raw in authors:
+        cleaned = " ".join(str(raw).split()).strip(" ;,")
+        if not cleaned:
+            continue
+        key = _author_dedupe_key(cleaned)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append(cleaned)
+    return out
+
+
 def render_footnote_block(fn_num: int, packet: SourcePacket, *, study_type: str = "") -> str:
     norm_doi = normalize_doi(packet.doi)
     link_url = f"https://doi.org/{norm_doi}" if norm_doi else packet.url
@@ -429,8 +456,9 @@ def render_footnote_block(fn_num: int, packet: SourcePacket, *, study_type: str 
     effective_st = study_type or packet.study_type
     if effective_st:
         lines.append(f"**Study Type:** {effective_st}<br>")
-    if packet.authors:
-        lines.append(f"**Author(s):** {', '.join(packet.authors[:10])}<br>")
+    unique_authors = dedupe_authors(packet.authors)
+    if unique_authors:
+        lines.append(f"**Author(s):** {', '.join(unique_authors[:10])}<br>")
     if packet.institutions:
         lines.append(f"**Institution(s):** {', '.join(packet.institutions[:5])}<br>")
     if packet.coverage == "abstract":
@@ -445,6 +473,11 @@ def render_footnote_block(fn_num: int, packet: SourcePacket, *, study_type: str 
     # Remove trailing <br> from the final line
     lines[-1] = re.sub(r"<br>$", "", lines[-1])
     return "\n".join(lines)
+
+
+def split_trailing_footnotes(body: str) -> tuple[str, str]:
+    """Public wrapper splitting only the trailing footnote block at document end."""
+    return _split_trailing_footnotes(body)
 
 
 def _insert_bullets_into_body(

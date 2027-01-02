@@ -120,6 +120,28 @@ def test_render_footnote_omits_local_file_archive_urls() -> None:
     assert "**Copy:** [archive](https://drive.proton.me/urls/PUBLIC1)" in fn_public
 
 
+def test_render_footnote_dedupes_reversed_author_names() -> None:
+    from wiki_research_publisher.render import render_footnote_block
+
+    pkt = SourcePacket(
+        title="MDPI Photoprotection",
+        url="https://www.mdpi.com/2072-6643/18/23/3994",
+        doi="10.3390/nu18233994",
+        authors=[
+            "Eleni Andreou",
+            "Niki Tertipi",
+            "Vasiliki-Sofia Grech",
+            "Andreou, Eleni",
+            "Tertipi, Niki",
+            "Grech, Vasiliki-Sofia",
+            "Vasiliki Kefala",
+        ],
+    )
+    fn = render_footnote_block(12, pkt)
+    assert "**Author(s):** Eleni Andreou, Niki Tertipi, Vasiliki-Sofia Grech, Vasiliki Kefala" in fn
+    assert "Andreou, Eleni" not in fn
+
+
 def test_unterminated_page_diff_applies_byte_for_byte(tmp_path):
     import subprocess
 
