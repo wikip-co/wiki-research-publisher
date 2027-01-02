@@ -31,55 +31,55 @@
       "id": "n0",
       "label": "Source packet",
       "icon": "programming.flowchart.MultipleDocuments",
-      "description": "Supply verified evidence"
+      "description": "Verified archive & scope"
     },
     {
       "id": "n1",
       "label": "Policy and skill",
       "icon": "azure.general.Gear",
-      "description": "Define editorial rules"
+      "description": "Editorial & study rules"
     },
     {
       "id": "n2",
       "label": "Supplied plan",
       "icon": "custom.workflow.Json",
-      "description": "Use an existing plan"
+      "description": "Optional pre-built plan"
     },
     {
       "id": "n3",
       "label": "Model planning",
       "icon": "azure.ml.CognitiveServices",
-      "description": "Prepare a proposal"
+      "description": "Local or agent LLM JSON"
     },
     {
       "id": "n4",
       "label": "Plan validation",
       "icon": "azure.general.GlobeSuccess",
-      "description": "Validate page changes"
+      "description": "H2, scope & verbatim quotes"
     },
     {
       "id": "n5",
       "label": "Markdown rendering",
       "icon": "programming.flowchart.Document",
-      "description": "Format claims and notes"
+      "description": "Exact DOI/PMID notes & fences"
     },
     {
       "id": "n6",
-      "label": "Draft diff",
+      "label": "Diff & SHA-256",
       "icon": "custom.workflow.ReviewBundle",
-      "description": "Inspect proposed edits"
+      "description": "Pin UTF-8 patch for review"
     },
     {
       "id": "n7",
-      "label": "Git workspace",
+      "label": "Isolated worktree",
       "icon": "onprem.vcs.Git",
-      "description": "Isolate file changes"
+      "description": "Local-only or PR branch"
     },
     {
       "id": "n8",
-      "label": "GitHub draft PR",
+      "label": "Draft PR & revise-pr",
       "icon": "onprem.vcs.Github",
-      "description": "Request editorial review"
+      "description": "Allowlisted review & distill"
     }
   ],
   "edges": [

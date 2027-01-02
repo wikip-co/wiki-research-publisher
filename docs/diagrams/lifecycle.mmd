@@ -2,8 +2,9 @@ stateDiagram-v2
     [*] --> Planned
     Planned --> Invalid : Validation failed
     Planned --> Rendered : Plan accepted
-    Rendered --> Draft : Render validated
+    Rendered --> Draft : Render & footnotes valid
     Rendered --> Invalid : Bad Markdown
-    Draft --> Blocked : Duplicate detected
-    Draft --> Proposed : Publish requested
-    Proposed --> Revised : Review edits
+    Draft --> Blocked : Open PR duplicate or SHA mismatch
+    Draft --> LocalCommit : --local-only
+    Draft --> Proposed : Publish draft PR
+    Proposed --> Revised : Allowlisted revise-pr

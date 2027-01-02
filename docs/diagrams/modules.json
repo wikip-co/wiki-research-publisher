@@ -31,55 +31,55 @@
       "id": "n0",
       "label": "cli.py",
       "icon": "programming.language.Python",
-      "description": "Route publisher actions"
+      "description": "Route CLI subcommands"
     },
     {
       "id": "n1",
       "label": "pipeline.py",
       "icon": "custom.workflow.Collectors",
-      "description": "Coordinate draft and PR"
+      "description": "Draft, local-only & publish"
     },
     {
       "id": "n2",
       "label": "llm.py",
       "icon": "azure.ml.CognitiveServices",
-      "description": "Request model output"
+      "description": "Local HTTP & agent clients"
     },
     {
       "id": "n3",
       "label": "prompts.py",
       "icon": "programming.flowchart.Document",
-      "description": "Define planning inputs"
+      "description": "Bounded packets & prompts"
     },
     {
       "id": "n4",
       "label": "validate.py",
       "icon": "azure.general.GlobeSuccess",
-      "description": "Check plan constraints"
+      "description": "H2, quotes & scope checks"
     },
     {
       "id": "n5",
       "label": "render.py",
       "icon": "programming.flowchart.Document",
-      "description": "Format Markdown edits"
+      "description": "Exact footnotes & fences"
     },
     {
       "id": "n6",
       "label": "git_pr.py",
       "icon": "onprem.vcs.Github",
-      "description": "Manage pull requests"
+      "description": "Worktrees, PRs & cleanup"
     },
     {
       "id": "n7",
       "label": "revise.py",
       "icon": "custom.workflow.ReviewBundle",
-      "description": "Apply revision feedback"
+      "description": "Allowlisted PR revisions"
     },
     {
       "id": "n8",
       "label": "distill.py",
       "icon": "programming.flowchart.Document",
-      "description": "Extract reusable guidance"
+      "description": "Regression-gated rules"
     }
   ],
   "edges": [
@@ -118,6 +118,10 @@
     {
       "from": "n7",
       "to": "n5"
+    },
+    {
+      "from": "n7",
+      "to": "n4"
     }
   ],
   "wrap_width": 26,

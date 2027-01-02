@@ -1,39 +1,41 @@
 # wiki-research-publisher diagrams
 
-Follow [[operation|the operating guide]] alongside these views. The [editable gallery](https://github.com/wikip-co/wiki-research-publisher/tree/main/docs/diagrams) includes the source models and verification notes.
+Visual maps of validation, rendering, isolated publication, and PR revision alongside [[operation|the operating guide]].
+
+The [editable gallery](https://github.com/wikip-co/wiki-research-publisher/tree/main/docs/diagrams) includes the editable specs, Mermaid sources, and TLA+ proposal verification report.
 
 ## Architecture
 
-Identify the inputs, local processing and external dependencies.
+Inputs, deterministic validation, exact footnote rendering, isolated Git worktrees, and draft PR or local-only output.
 
 ![wiki-research-publisher Architecture](../docs/diagrams/architecture.png)
 
 ## Flow and failure paths
 
-Follow a successful operation and its early exits.
+Validation gates, rendered Markdown checks, duplicate PR stops, and `--local-only` vs draft PR exits.
 
 ![wiki-research-publisher Flow and failure paths](../docs/diagrams/flow.png)
 
 ## Module dependencies
 
-Locate the code responsible for each handoff.
+Python package relationships across planning, validation, rendering, Git/PR publishing, revision, and distillation.
 
 ![wiki-research-publisher Module dependencies](../docs/diagrams/modules.png)
 
 ## Command entry points
 
-Match the command or control to its implementation.
+CLI subcommands (`draft`, `validate-plan`, `publish`, `revise-pr`, `distill-pr`) and their outputs.
 
 ![wiki-research-publisher Command entry points](../docs/diagrams/cli.png)
 
 ## State machine
 
-Check when the operation can finish or require intervention.
+Lifecycle transitions from planned draft through validation, local commit or PR proposal, and locked-down revision.
 
 ![wiki-research-publisher State machine](../docs/diagrams/lifecycle.png)
 
 ## Checked statechart
 
-Inspect the modeled transitions alongside the bounded verification report.
+Bounded TLA+ model checking when a proposal can open a draft pull request.
 
 ![wiki-research-publisher Checked statechart](../docs/diagrams/statechart.png)
