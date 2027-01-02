@@ -221,3 +221,57 @@ def test_explicit_animal_review_scope():
     assert validate_draft_plan(plan, packet).valid
     bullet.text = "Ginger reduced swelling. Animal studies are needed."
     assert not validate_draft_plan(plan, packet).valid
+
+
+def test_interval_separators_pdf_unit_spacing_aliases_and_animal_model_variants():
+    from wiki_research_publisher.validate import (
+        _measurement_issue,
+        _statistic_issue,
+        extract_entity_aliases,
+    )
+
+    assert not _statistic_issue(
+        "SMD = -0.906, 95% CI -1.543 to -0.269, P = 0.005",
+        "SMD = -0.906, 95% CI = -1.543 ~ -0.269, P value = 0.005",
+    )
+    assert not _statistic_issue(
+        "SMD -0.66, 95% CI -0.81 to -0.51",
+        "SMD, -0.66; 95% CI (-0.81 → -0.51)",
+    )
+    assert not _statistic_issue(
+        "WMD: -12.12 mg/dL, 95% CI: -23.14 to -1.09",
+        "WMD: − 12.12 mg/ dL; 95% CI: − 23.14 to − 1.09",
+    )
+    assert not _measurement_issue(
+        "WMD: -12.12 mg/dL",
+        "WMD: − 12.12 mg/ dL",
+    )
+
+    coq_aliases = extract_entity_aliases("Coenzyme-Q10", "Coenzyme Q10 (CoQ10) reduced migraine duration.")
+    assert "coq10" in coq_aliases
+    om3_aliases = extract_entity_aliases("Omega-3 Fatty Acids", "omega-3 supplementation improved MMSE.")
+    assert "omega-3" in om3_aliases
+
+    quote = "APS combination therapy reduced tumor weight."
+    packet = SourcePacket(
+        title="Preclinical tumor review",
+        url="https://example.org",
+        archive_sha256="a" * 64,
+        body_markdown=quote,
+        subject_scope="animal",
+    )
+    plan = DraftPlan(
+        action="update_existing",
+        target_entity="Astragalus",
+        target_path="astragalus.md",
+        study_type="Study",
+        bullets=[
+            ClaimBullet(
+                text="In animal tumor models, Astragalus reduced tumor weight.",
+                source_quote=quote,
+                evidence_scope="animal",
+                subsection="Anticancer",
+            )
+        ],
+    )
+    assert validate_draft_plan(plan, packet).valid

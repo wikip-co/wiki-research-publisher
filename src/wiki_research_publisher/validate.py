@@ -30,7 +30,8 @@ _META_TEXT_RE = re.compile(
 
 _ANIMAL_CUE_RE = re.compile(
     r"\b(?:mice|mouse|murine|rats?|rodents?|wistar|sprague[\-\s]?dawley|c57bl/6|balb/c|"
-    r"zebrafish|rabbits?|hamsters?|porcine|pigs?|canine|animal\s+models?|(?:meta-analysis|review) of animal studies|in\s+vivo)\b",
+    r"zebrafish|rabbits?|hamsters?|porcine|pigs?|canine|hens?|chickens?|broilers?|poultry|"
+    r"animal\s+(?:\w+\s+)?models?|(?:in|of)\s+(?:preclinical\s+)?animal\s+studies?|in\s+(?:\w+\s+)?animals|in\s+vivo)\b",
     re.IGNORECASE,
 )
 
@@ -114,10 +115,17 @@ def extract_entity_aliases(target_entity: str, source_text: str) -> set[str]:
     # Include attested singulars for plural entity titles (e.g. fatty acids).
     if entity.lower().endswith("s") and re.search(rf"\b{re.escape(entity[:-1])}\b", source_text, re.I):
         aliases.add(entity[:-1].lower())
-    # Match explicit parenthetical definition: "<Entity> (<ABBR>)"
-    escaped = re.escape(entity)
-    for m in re.finditer(rf"{escaped}(?:\s+\w+){{0,2}}\s*\(([A-Z][A-Za-z0-9\-]{{1,12}})\)", source_text or "", re.IGNORECASE):
-        aliases.add(m.group(1).lower())
+    # Allow attested base term when entity includes a trailing category suffix (e.g. "Omega-3 Fatty Acids" -> "omega-3").
+    if entity.lower().endswith(" fatty acids"):
+        base_term = entity[: -len(" fatty acids")].strip()
+        if len(base_term) >= 4 and re.search(rf"(?<!\w){re.escape(base_term)}(?!\w)", source_text, re.I):
+            aliases.add(base_term.lower())
+    # Match explicit parenthetical definition using both hyphenated and spaced entity forms:
+    # e.g., "Coenzyme-Q10" matching "Coenzyme Q10 (CoQ10)" in source text.
+    for form in dict.fromkeys((entity, spaced)):
+        escaped = re.escape(form)
+        for m in re.finditer(rf"{escaped}(?:\s+\w+){{0,2}}\s*\(([A-Z][A-Za-z0-9\-]{{1,12}})\)", source_text or "", re.IGNORECASE):
+            aliases.add(m.group(1).lower())
     # Also allow derived initials if explicitly defined in parentheses in the paper (e.g. "green tea extract (GTE)")
     words = [w for w in re.findall(r"[A-Za-z]+", entity) if len(w) > 1]
     if len(words) >= 2:
@@ -338,8 +346,8 @@ def _sample_sizes(text: str) -> set[str]:
 # Keep tests of heterogeneity, subgroups and different endpoints separate.
 _DECIMAL = r"[+−–-]?\s*(?:\d+(?:\.\d+)?|\.\d+)"
 _INTERVAL = re.compile(
-    rf"\b(SMD|WMD|MD|RR|OR|HR)\s*[:=]?\s*{_DECIMAL}\s*(?:[a-zµμ%/]+)?[,;]\s*"
-    rf"95\s*%\s*CI\s*[:,=]?\s*[\[(]?\s*({_DECIMAL})\s*(?:to|,|;|–|—|-)\s*({_DECIMAL})\s*"
+    rf"\b(SMD|WMD|MD|RR|OR|HR)\s*[:=,]?\s*{_DECIMAL}\s*(?:[a-zµμ%/]+(?:\s*/\s*[a-zµμ%]+)?)?[,;]\s*"
+    rf"95\s*%\s*CI\s*[:,=]?\s*[\[(]?\s*({_DECIMAL})\s*(?:to|,|;|~|→|–|—|-)\s*({_DECIMAL})\s*"
     r"[\])]?[;,]\s*p\s*([=<>])\s*(0?\.\d+)(?![\deE])", re.I,
 )
 
@@ -347,9 +355,9 @@ _INTERVAL = re.compile(
 # Compare labelled values and adjacent intervals as tuples. A bag of numbers
 # alone cannot detect transposed effects, ratio types or significance operators.
 _EFFECT = re.compile(
-    rf"\b(SMD|WMD|MD|RR|OR|HR|HedgesG)\s*(?::|=|of\b|was\b)?\s*({_DECIMAL})(?![\deE]|\.\d)"
-    rf"(?:\s*(?:[a-zµμ%/]+)?\s*[,;(]?\s*95\s*%\s*CI\s*[:,=]?\s*[\[(]?\s*"
-    rf"({_DECIMAL})\s*(?:to|,|;|–|—|-)\s*({_DECIMAL})(?![\deE]))?", re.I,
+    rf"\b(SMD|WMD|MD|RR|OR|HR|HedgesG)\s*(?::|=|,|of\b|was\b)?\s*({_DECIMAL})(?![\deE]|\.\d)"
+    rf"(?:\s*(?:[a-zµμ%/]+(?:\s*/\s*[a-zµμ%]+)?)?\s*[,;(]?\s*95\s*%\s*CI\s*[:,=]?\s*[\[(]?\s*"
+    rf"({_DECIMAL})\s*(?:to|,|;|~|→|–|—|-)\s*({_DECIMAL})(?![\deE]))?", re.I,
 )
 _PVALUE = re.compile(r"\bp(?:[ -]?value)?\s*([=<>≤≥])\s*(0?\.\d+)(?![\deE])", re.I)
 _HETEROGENEITY = re.compile(r"\bI\s*(?:2|²)\s*[=≈:]\s*(\d+(?:\.\d+)?)\s*%", re.I)
@@ -443,7 +451,7 @@ _RAW_MD = re.compile(
     r"\b(?:W?MD|(?:weighted )?mean difference)\s*(?:of\s*|[:=]\s*)?[−–+-]?\s*(\d+(?:\.\d+)?)", re.I,
 )
 _UNIT = (
-    r"(%|kg/m[²2]|(?:[µμunmkp]?g|[µμunmp]?mol|[µμm]?L|[cm]?m|IU|U)(?:/(?:[mdµμ]?L|kg|g|day))?"
+    r"(%|kg\s*/\s*m[²2]|(?:[µμunmkp]?g|[µμunmp]?mol|[µμm]?L|[cm]?m|IU|U)(?:\s*/\s*(?:[mdµμ]?L|kg|g|day))?"
     r"|mmHg|bpm|points?|units?|hours?|minutes?|seconds?|days?|weeks?|months?|years?)(?![\w/])"
 )
 _CAVEAT = re.compile(
@@ -460,7 +468,7 @@ def _measurement_issue(text: str, quote: str) -> str:
         pattern = re.compile(rf"(?<![\d.]){re.escape(magnitude)}\s*{_UNIT}(?!\s*CI\b)", re.I)
 
         def units(value: str, pattern=pattern) -> set[str]:
-            return {u.lower().replace("μ", "µ") for u in pattern.findall(value)}
+            return {re.sub(r"\s*/\s*", "/", u.lower().replace("μ", "µ")) for u in pattern.findall(value)}
 
         reported = units(text)
         if not reported:
